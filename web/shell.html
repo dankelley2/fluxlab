@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Fluxlab · Electromagnetic Wave Sandbox</title>
+<meta name="theme-color" content="#10141b">
+<link rel="icon" href="./mark.svg"><link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header>
+ <button id="drawer" title="Oscillator and materials" data-icon="PanelLeft"></button>
+ <div class="brand"><img src="./mark.svg" alt="">Fluxlab</div>
+ <i></i>
+ <button id="file" data-icon="Folder" class="dropdown">File</button>
+ <button id="presets" data-icon="LayoutGrid" class="dropdown">Presets</button>
+ <i></i>
+ <button id="undo" title="Undo (Ctrl Z)" data-icon="Undo2" disabled></button>
+ <button id="redo" title="Redo (Ctrl Shift Z)" data-icon="Redo2" disabled></button>
+ <div class="spacer"></div>
+ <button id="reset" data-icon="RotateCcw" title="Clear fields and rewind (R)"><span>Reset</span></button>
+ <button id="play" class="primary" title="Pause or play (Space)"></button>
+ <button id="step" title="Advance one timestep (.)" data-icon="StepForward"></button>
+ <button id="speed" class="dropdown" title="Simulation speed">1×</button>
+ <i></i>
+ <button id="help" data-icon="CircleHelp" title="Help &amp; physics (?)"></button>
+ <button id="settings" data-icon="Settings2" title="Simulation settings"></button>
+</header>
+<div id="workspace">
+<aside>
+ <section id="osc">
+   <h2><span data-icon="Activity"></span>Master oscillator</h2>
+   <label for="freq">Frequency <output id="frequency"></output></label>
+   <input type="range" id="freq" min=".4" max="1.8" step=".001" value="1.2">
+   <div id="chart">
+    <div id="wave">
+     <svg id="plot" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path id="sine"/></svg>
+     <div id="sweep"><b></b></div>
+     <div id="nodes"></div>
+    </div>
+   </div>
+ </section>
+ <section id="feeds">
+  <div class="section-top"><h2>Signal feeds</h2><span class="amp-label">Amplitude</span><button id="add" title="Place a signal feed" data-icon="Plus"></button></div>
+  <div id="rows"></div>
+ </section>
+ <section id="mats">
+  <div class="section-top"><h2>Materials</h2><button id="properties" title="Material properties" data-icon="SlidersHorizontal"></button></div>
+  <div id="materials"></div>
+ </section>
+</aside>
+<main>
+ <div id="viewport">
+  <div id="simulation"></div>
+  <canvas id="overlay" aria-label="Field editor. Draw on the wave field or drag feed letters."></canvas>
+  <button class="floating dropdown" id="experiment" data-icon="Radio"><span></span></button>
+  <div id="zoom" class="floating">
+   <button id="minus" data-icon="Minus" title="Zoom out"></button><button id="percent" title="Center at 100%">100%</button><button id="plus" data-icon="Plus" title="Zoom in"></button>
+   <i></i><button id="fit" title="Fit the entire grid" data-icon="Maximize"></button>
+  </div>
+  <button class="floating" id="grid" title="Toggle grid (G)" data-icon="Grid3x3"></button>
+  <div id="snapping" class="floating">
+   <button id="snap" data-icon="Magnet" title="Snap to grid (S)"><span>Snap</span></button>
+   <button id="pitch" class="dropdown" title="Grid spacing"></button>
+  </div>
+  <div id="draft" class="floating" hidden>
+   <div id="lineOptions">
+    <label>Length<input id="length" type="text" placeholder="Free" maxlength="40" autocomplete="off" spellcheck="false" title="Drag freely or enter a length such as 150 mm, λ/2 or 0.47 lambda"></label>
+    <select id="lineAxis" aria-label="Line direction"><option>Auto</option><option>Horiz.</option><option>Vert.</option></select>
+    <label><input id="centered" type="checkbox">Center</label>
+   </div>
+   <div id="guideOptions">
+    <label>Guide<select id="guideList" aria-label="Selected guide"></select></label>
+    <button id="showGuides" title="Show or hide guides" data-icon="Eye"></button>
+    <button id="removeGuide" title="Delete selected guide" data-icon="Trash2"></button>
+   </div>
+   <div id="copies">
+    <label>Offset<input id="offset" type="text" value="λ/4" maxlength="40" autocomplete="off" spellcheck="false" title="Enter a distance such as 40 mm, λ/4 or lambda * 0.2"></label>
+    <button id="offsetMinus" title="Copy to the opposite side" data-icon="Minus"></button>
+    <button id="offsetPlus" title="Copy at this offset" data-icon="Plus"></button>
+   </div>
+   <div id="measure"><span id="wavelength"></span><button data-value="λ/4">λ/4</button><button data-value="λ/2">λ/2</button><button data-value="λ">λ</button></div>
+   <small id="draftHint"></small>
+  </div>
+  <div id="dock" class="floating">
+   <div id="tools"></div>
+   <i></i>
+   <button id="brush" class="dropdown" title="Brush diameter"><b></b><span>3 px</span></button>
+  </div>
+  <div id="toast" role="status"></div>
+  <div id="analysis" class="floating" hidden></div>
+ </div>
+ <div id="modes">
+  <nav></nav>
+  <div class="spacer"></div>
+  <button id="wires" class="dropdown" title="Wire current display"><b></b><span>Wires</span></button>
+  <button id="component" class="dropdown" title="Field component"></button>
+  <button id="scale" title="Color scale and sensitivity"><span>−</span><b></b><span>+</span></button>
+ </div>
+</main>
+</div>
+<footer>
+ <button id="backend" title="Compute settings"><b></b><span>Starting</span></button>
+ <i></i><button id="resolution" data-icon="Grid2x2" title="Grid resolution">512 × 512</button>
+ <i></i><span data-icon="Gauge" id="fps">— FPS</span>
+ <i></i><span id="sps">— steps/s</span>
+ <i></i><span id="cps">— cells/s</span>
+ <div class="spacer"></div>
+ <span id="coords"></span><i></i><span id="time" data-icon="Timer">0.00 ns</span>
+</footer>
+<div id="menu" class="floating" hidden></div>
+<dialog id="modal"></dialog>
+<input type="file" hidden accept="application/json,.json" id="upload">
+<script src="./app.js"></script>
+</body></html>

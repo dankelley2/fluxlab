@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "Folded dipole · 500 MHz",
+  "n": 512,
+  "freq": 0.5,
+  "eps": 4,
+  "mu": 1,
+  "sigma": 0,
+  "feeds": [
+    { "x": 252, "y": 256, "axis": 2, "phase": 0, "amp": 0.46, "id": 0 }
+  ],
+  "probes": [[261, 234], [261, 256]],
+  "strokes": [[2, 1, 0, 252, 226, 260, 286]]
+}

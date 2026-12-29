@@ -1,0 +1,107 @@
+# Fluxlab · Electromagnetic Wave Sandbox
+
+**[Open Fluxlab in your browser](https://www.fluxlab-app.com/)** · [Build locally](#build-and-test) · [Physics and limitations](#simulation-model)
+
+Draw an antenna, drive it with a signal and watch the field change as you move a feed or adjust its phase. Fluxlab solves Maxwell’s equations on a two-dimensional grid. The simulation runs locally in your browser using WebGPU or a Rust and WebAssembly SIMD fallback.
+
+[![Three signal feeds produce overlapping blue and red wavefronts. The three markers on the oscillator control their phase offsets.](screenshots/interference.jpg)](https://www.fluxlab-app.com/)
+
+## Try an experiment
+
+Open **Presets** to explore [14 editable experiments](web/presets.json). You can draw and tune the feeds while the simulation runs.
+
+| [![Yagi antenna with a directional lobe and approximate polar plot](screenshots/yagi.jpg)](screenshots/yagi.jpg) | [![Five phased emitters in the field strength view](screenshots/phased-array.jpg)](screenshots/phased-array.jpg) | [![Wavefronts spreading through two slits in a conducting wall](screenshots/double-slit.jpg)](screenshots/double-slit.jpg) |
+| --- | --- | --- |
+| **Yagi–Uda antenna** · Select Radiation and erase a passive director to see how the pattern changes. | **Linear phased array** · Select Strength and reverse the phase order of the five feeds to steer the beam. | **Double-slit diffraction** · Close one opening with Conductor and watch the interference pattern change. |
+
+For a waveguide experiment, download [the 90° bend](examples/Waveguide-bend.json) and [the same bend with a slot](examples/Waveguide-bend-slot.json). Choose **File → Open JSON** to compare them. The [parallel plates](examples/Waveguide-cutoff.json) and [folded dipole](examples/Folded-dipole.json) are editable too. **File → Save JSON** saves the geometry, guides, material properties, feeds and probes. Reopening a project starts the fields from rest.
+
+**Help & physics** (`?`) shows the equations and current grid dimensions. This is a 2D model with perfect conductors. Use its plots to compare designs. They cannot predict calibrated 3D antenna gain or feed impedance.
+
+## First experiments
+
+- Open **Two-emitter interference**, then click B in the feed list and set it to 180°. Switch to **Strength**. The center line becomes a null as the earlier waves leave.
+- Pick **Yagi–Uda antenna** and open **Radiation**. Only one element has a feed. Erase the reflector or a director and watch the measured power change.
+- Open **Linear phased array**. Change the five phases from 0°, 45°, 90°, 135°, 180° to 180°, 135°, 90°, 45°, 0°. The two main beams tilt the other way.
+- For a new antenna, choose **File → New project**, then select Conductor, the line tool and a 1 px brush. At 512² and 0.937 GHz, draw a vertical line roughly 29 cells long. Put a feed in the center and choose Vertical in its row. A directional feed temporarily cuts a narrow gap through the wire. Moving it restores the painted metal.
+- Select Probe and click the grid. Click a probe to inspect it, or drag it to move it. The panel shows the selected field component. **FFT** toggles a one-sided spectrum. Click the color strip for sensitivity or the linear/logarithmic strength scale.
+
+Drag markers vertically on the oscillator to set phase. Each row has an amplitude slider and a clickable letter with precise settings. Frequency changes preserve oscillator phase. Use the wheel or zoom controls to magnify the field, the hand tool or middle mouse to pan and the fit button to show the full square including the absorbing layer. The initial view fills the canvas and crops the edges. Rectangles and circles are outlines. Use fill inside a closed shape to make a solid object.
+
+Space toggles playback. Period advances one step. R resets the fields, G toggles the grid and ? opens help. B, L, U, C, F, E and H select brush, line, rectangle, circle, fill, eraser and pan. Right-drag erases. Ctrl/Cmd+Z undoes edits. Add Shift to redo. Ctrl/Cmd+S exports JSON. Save includes the resolution, material strokes and properties, oscillator, feeds and probes. Live fields, probe history, view and undo history are transient. Loading a project or changing resolution restarts the fields. A project supports 16 sources and eight probes.
+
+## Drawing antennas to scale
+
+Open **Folded dipole** for an example with three construction guides. Zoom in and try **Wires → RMS current** and **Dim surrounding field** to inspect the return path. The default live colors use green for rightward or downward current and amber for leftward or upward current. Plain metal restores the silver display.
+
+1. Choose **Snap** (S) and set a grid spacing beside it. The grid is centered on the domain. At low zoom only a subset of grid lines are visible. G controls grid visibility separately.
+2. Choose **Guide** (D). Drag to lay out a boom and a perpendicular driven element. Shift constrains angles to multiples of 45°. Select a guide on the canvas or by number. Enter an offset such as `40 mm`, `λ/4` or `lambda * 0.2` and press + or − to make a parallel copy. The new guide is selected for repeated spacing. The eye hides all guides and suspends guide snapping. Delete removes the selected guide. These actions leave physical geometry alone.
+3. Select **Conductor** and **Line** (L). Choose a 1 px brush for a thin wire. Set **Length** to `λ/2` and check **Center**. Start at a guide intersection and drag in the desired direction, or select a fixed orientation and click. Clear Length for free drawing. Snap targets include guide ends, midpoints and crossings. Hold Alt to bypass snaps. Use undo or the eraser for painted wires.
+4. For a folded element, place two parallel half-wave legs, then clear Length and uncheck Center. Connect the ends with short lines. Put a feed in the middle of one leg. Choose Ex for horizontal legs or Ey for vertical legs. A mismatched axis opens only a single pixel and displays a hint.
+
+Bare distances are millimeters. The entry fields support mm, cm, m, in, cells, divisions and multipliers of the free-space wavelength `299.792458 / frequency_GHz` in mm. The grid pitch rounds to whole cells. Parallel guides preserve fractional spacing. Painted centerline endpoints round to cells, so check the actual length in the drag readout. At 512² each cell is 5 mm. Changing frequency affects future wavelength calculations while placed guides and wires stay put. Projects store up to 128 guides, along with the static strokes. The grid snap preference is local to the editing session.
+
+## Build and test
+
+Use Node.js 22 or newer and stable Rust with rustup. Run these commands from the repository root. On Windows use `npm.cmd` if script execution is disabled.
+
+```sh
+rustup target add wasm32-unknown-unknown
+npm ci
+npm run build
+npm run dev
+```
+
+Open [the local server](http://127.0.0.1:4174/). For offline use, open the generated **dist/Fluxlab.html** in a current desktop browser. It embeds the solver, shaders, worker, fonts and interface.
+
+The browser needs WebAssembly SIMD, dedicated workers and OffscreenCanvas. Auto prefers WebGPU. Choose CPU in Settings to force the fallback.
+
+After the build, run `npm test` for the feed controls, drafting and solver tests. Run `npm run bench` separately for CPU and GPU comparisons and throughput measurements.
+
+`npm run build` builds the Rust release target, checks TypeScript and creates both distributions. `npm run build:web` reuses the current compiled solver. `cargo check --lib` checks the native library. The optional `webgpu` npm package supplies Dawn for Node benchmarks only. Benchmarking requires a supported adapter. The browser build has no dependency on that package.
+
+## Simulation model
+
+The TEz Yee lattice spans 2.56 m on each side. The model uses normalized electric field values and impedance-scaled Hz. Amplitudes are relative. With cell length Δ = 2.56/N, the time step is 0.65 Δ/c, below the square-grid Courant limit. Ex and Ey use forward differences of Hz. The next Hz uses the backward difference curl of the new electric field. Space and time are staggered. The displayed components and probes retain their staggered samples.
+
+- Air has relative permittivity and permeability of one. Dielectric parameters use εᵣ, μᵣ and electrical conductivity in S/m. The interface bounds εᵣμᵣ at four and frequency at 1.8 GHz to maintain at least eight samples per wavelength at 256².
+- Metal is a stair-stepped perfect electric conductor. Electric fields are forced to zero in the conductor. The wire overlay uses the two magnetic-field differences suppressed by this constraint, proportional to the surface response. In screen coordinates these are `Jx ∝ H[j+n] − H[j]` and `Jy ∝ H[j] − H[j+1]`. Live color follows the component with greater magnitude at each cell, so a bend can change color. RMS uses an exponential average of the sum of their squares with a 1.35-cycle time constant. These are relative 2D estimates. No calibrated amperes, DC circuit solver or feed-impedance model is included.
+- Point sources add to Hz. Axis-aligned gap feeds impose Ex or Ey. Sources share a continuous master phase, with a one-cycle startup ramp. Their per-step values are generated in Rust. The GPU receives compact drive parameters and cell tags. Antenna directivity emerges from the solver.
+- The outside twelfth of each edge uses graded electric and magnetic damping. This sponge can reflect at grazing incidence. The painted absorber uses stronger matched losses.
+- Strength is exponentially averaged mean square with a 1.35-cycle time constant, displayed as RMS. The logarithmic control compresses amplitudes for display. Phase uses sine/cosine synchronous detection, with low-amplitude samples masked. Changing component or view starts a fresh averaging window. Let the simulation run for several periods after changes.
+- Radiation is the normalized mean square of the selected component at 360 points on a circle centered on the feeds. Zero degrees points right, 90° up. The estimate includes near fields and reflections. Keep antennas inside the dashed ring. These are relative **2D** measurements. They do not predict calibrated power, dBi, three-dimensional antenna gain or a far-field transformation.
+- Probes record the last 512 steps. The CPU performs a windowed radix-2 FFT with three-bin peak interpolation, estimates RMS and demodulates phase against the master. Short traces, startup transients and closely spaced tones limit precision.
+
+## Code map
+
+| Module | Responsibility |
+|---|---|
+| `core/lib.rs`, `core/wasm.rs` | Portable world state and thin instance-local WASM interface |
+| `core/solver.rs` | Structure-of-arrays reference update with four-wide WebAssembly SIMD and scalar native path |
+| `core/material.rs` | Rasterization, fill, cell tags, coefficients and damping |
+| `core/oscillator.rs` | Clock, source phases and drive batches |
+| `core/measurement.rs`, `core/render.rs` | FFT, probe readouts, palette and CPU mapping |
+| `web/field.wgsl`, `web/display.wgsl` | Separate GPU E/H passes, sampling and direct field rendering |
+| `web/gpu.ts`, `web/cpu.ts`, `web/worker.ts` | Shared backend contract, buffer lifecycle, pacing and counters |
+| `web/editor.ts`, `web/oscillator.ts`, `web/analysis.ts` | Gestures, live tuning and plots |
+| `web/drafting.ts`, `web/draft-ui.ts` | Dimensions, snapping, guide geometry and drawing controls |
+| `web/project.ts`, `web/app.ts` | Versioned JSON validation, experiments, history and browser controls |
+
+## Validation and observed performance
+
+The tests in `tests/physics.mjs` run against the release SIMD binary. They check propagation delay, absorption, frequency continuity, PEC shielding and reflection after a live edit, interference, drawing and gap restoration, passive directivity, array steering, reusable JSON, probe measurements, finite fields in all presets and field reset. In a 256² test switching from in-phase to opposite-phase excitation reduced center-line power to 0.00132 of its original value. Forward/back sector power ratios were 1.01 for a dipole and 10.12 for the Yagi. Reversing a 60° progressive phase offset moved the strongest right-facing array lobe between −24° and +24°.
+
+`tests/compare.mjs` runs the same mixed-material scene with all three source types on WebGPU and SIMD. It compares Ex, Ey, Hz, wire power and probe traces after each 128-step block and checks ring samples. Maximum absolute component discrepancy over the four checkpoints was 1.23 × 10⁻⁷, below the 10⁻⁴ test tolerance. The wire colors matched on all 778 conductor cells in each of the three displays. Throughput runs in a separate process to isolate the native adapter from texture readback. Only tests read back whole GPU fields. During interaction the GPU renders directly and returns only requested measurements.
+
+One Windows run using Node 24 and Dawn D3D12 driver 32.0.16.1088 measured the following throughput in steps/s. CPU timings isolate stepping. GPU batches include one offscreen render and completion wait per 16 steps. The different timing scopes limit direct comparisons.
+
+| Grid | SIMD | GPU 8×8 | GPU 16×16 | GPU 32×8 |
+|---|---:|---:|---:|---:|
+| 256² | 12,803 | 25,097 | 25,693 | 25,227 |
+| 512² | 1,329 | 18,836 | 21,647 | 19,708 |
+| 1024² | 225 | 7,181 | 7,633 | 8,044 |
+| 2048² | 57 | 2,245 | 2,523 | 2,490 |
+
+The default 512² grid and 16×16 groups balance detail, CPU fallback speed and consistency across sizes. At normal speed the worker targets 150 steps/s at 512², scaling steps with resolution to keep physical time consistent. It adjusts batch size to the device budget and targets 60 field frames/s. In-browser counters reported about 60 frames/s and 150 steps/s on both backends at 512² with the folded dipole. FPS counts completed field renders. Physical screen refreshes can differ. Performance varies with grid, view, browser, hardware, operating conditions and background throttling.
+
+Inter and IBM Plex Mono are bundled under their respective Open Font Licenses. Lucide icons are bundled with license notices. See `dist/*-license.txt` or the notices embedded in the standalone HTML.

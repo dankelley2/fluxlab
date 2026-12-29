@@ -1,0 +1,16 @@
+[
+ {"name":"Three emitters","group":"Fundamentals","freq":1.50,"feeds":[[78,128,0,45,1],[128,128,0,180,0.6],[178,128,0,315,1]],"hint":"Drag a colored marker on the sine wave and watch the fringes shift."},
+ {"name":"Single emitter","group":"Fundamentals","freq":1.05,"feeds":[[128,128,0,0,1]],"hint":"A magnetic line source launches circular wavefronts."},
+ {"name":"Two-emitter interference","group":"Fundamentals","freq":1.12,"feeds":[[98,128,0,0,1],[158,128,0,0,1]],"hint":"Set B to 180° to turn the central maximum into a null."},
+ {"name":"Standing waves","group":"Fundamentals","freq":1.2,"feeds":[[99,128,0,0,1]],"lines":[[1,1,80,73,80,183],[1,1,157,73,157,183]],"hint":"Look for stationary nodes between the parallel metal walls."},
+ {"name":"Metal wall reflection","group":"Fundamentals","freq":1.05,"feeds":[[99,128,0,0,1]],"lines":[[1,1,151,35,151,220]],"hint":"The incident field interferes with its reflection from the conductor."},
+ {"name":"Single-slit diffraction","group":"Fundamentals","freq":1.47,"feeds":[[65,128,0,0,1]],"lines":[[1,1,119,0,119,120],[1,1,119,136,119,255]],"hint":"Follow the wave as it spreads beyond the narrow gap."},
+ {"name":"Double-slit diffraction","group":"Fundamentals","freq":1.5,"feeds":[[63,128,0,0,1]],"lines":[[1,1,116,0,116,103],[1,1,116,115,116,141],[1,1,116,153,116,255]],"hint":"Both openings radiate into the right side of the grid."},
+ {"name":"Dielectric refraction","group":"Fundamentals","freq":0.91,"feeds":[[75,123,0,0,1]],"lines":[[2,0,176,0,80,255]],"fill":[2,230,160],"hint":"Waves slow down in the tinted region. Change permittivity in Settings."},
+ {"name":"Dipole antenna","group":"Antennas","freq":0.937,"feeds":[[128,128,2,0,0.46]],"lines":[[1,0,128,121,128,135]],"hint":"A vertical electric feed drives the center gap of a half-wave conductor."},
+ {"name":"Yagi–Uda antenna","group":"Antennas","freq":0.937,"feeds":[[128,128,2,0,0.56]],"lines":[[1,0,128,121,128,135],[1,0,120,119,120,137],[1,0,134,123,134,133],[1,0,140,123,140,133],[1,0,146,123,146,133]],"hint":"Only the center gap is driven. The reflector and three shorter directors steer energy to the right."},
+ {"name":"Reflector antenna","group":"Antennas","freq":0.937,"feeds":[[128,128,2,0,0.44]],"lines":[[1,0,128,121,128,135],[1,0,120,119,120,137]],"hint":"Erase the longer passive element and compare front and back power."},
+ {"name":"Corner reflector","group":"Antennas","freq":0.94,"feeds":[[128,128,2,0,0.5]],"lines":[[1,0,128,121,128,135],[1,1,103,128,145,86],[1,1,103,128,145,170]],"hint":"Two panels redirect radiation from a single dipole."},
+ {"name":"Folded dipole","group":"Antennas","freq":0.5,"feeds":[[126,128,2,0,0.46]],"lines":[[1,0,126,113,126,143],[1,0,130,113,130,143],[1,0,126,113,130,113],[1,0,126,143,130,143]],"guides":[[126,113,126,143],[130,113,130,143],[126,128,130,128]],"hint":"The feed drives the left leg. Follow the colors on the return leg or choose Wires → RMS current."},
+ {"name":"Linear phased array","group":"Beamforming","freq":0.937,"feeds":[[128,100,2,0,1],[128,114,2,45,1],[128,128,2,90,1],[128,142,2,135,1],[128,156,2,180,1]],"hint":"Reverse the phase progression across the five vertical feeds to steer the main lobes."}
+]
