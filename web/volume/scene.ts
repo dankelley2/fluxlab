@@ -1,4 +1,4 @@
-import { clamp, planes, pitch, point, type Mesh, type Vec } from './model'
+import { clamp, planes, pitch, point, type Mesh, type Vec, type VolumeView } from './model'
 
 export type XY = [number, number]
 export type Camera = {
@@ -20,19 +20,44 @@ export const xyz = (normal: number, u: number, v: number, w: number) => {
   return out
 }
 
-// An orthographic projection keeps the drawing plane affine. Use its inverse
-// for picking, so dragging a wire operates on exactly the visible slice.
-export function projection(n: number, cam: Camera, width: number, height: number) {
-  const { normal, layer, face } = cam,
-    [i, j, k] = planes[normal]
-  const yaw = face ? 0 : cam.yaw,
-    tilt = face ? Math.PI / 2 : cam.tilt
+function orientation({ normal, face, yaw: azimuth, tilt: elevation }: Camera) {
+  const yaw = face ? 0 : azimuth,
+    tilt = face ? Math.PI / 2 : elevation
   // XZ has a negative Y normal for a right-handed local basis.
   const sign = normal === 1 ? -1 : 1
   const a = Math.cos(yaw),
     b = Math.sin(yaw),
     c = Math.cos(tilt),
     d = Math.sin(tilt)
+  return { a, b, c, d, sign }
+}
+
+// Enclose the cube's diagonal from every angle. Intersect the orthographic
+// camera rays with successive layers along the most face-on axis. For an XY
+// face view each ray samples every Z layer, even at the two ends of the cube.
+const span = 1.75
+export function volumeView(cam: Camera, n: number, opacity: number): VolumeView {
+  const { a, b, c, d, sign } = orientation(cam)
+  const right = xyz(cam.normal, a, -b, 0)
+  const down = xyz(cam.normal, -d * b, -d * a, -sign * c)
+  const front = xyz(cam.normal, -c * b, -c * a, sign * d)
+  const speed = Math.max(...front.map(Math.abs))
+  const axis = front.findIndex((v) => Math.abs(v) === speed)
+  const march = point(front, (v) => -v / speed)
+  const origin = point(march, (v) => (n - 1) * 0.5 * (1 - v))
+  const delta = (vec: Vec) => point(vec, (v, k) => n * span * (v - (march[k] * vec[axis]) / march[axis]))
+  // Pack the two interpolated axes first, then the integer march axis.
+  const pack = (v: Vec) => [v[(axis + 1) % 3], v[(axis + 2) % 3], v[axis], 0]
+  const rays = [origin, delta(right), delta(down), march].flatMap(pack)
+  return { axis, rays, alpha: (3 * (opacity / 100) ** 2 * 96) / (n * speed) }
+}
+
+// An orthographic projection keeps the drawing plane affine. Use its inverse
+// for picking, so dragging a wire operates on exactly the visible slice.
+export function projection(n: number, cam: Camera, width: number, height: number) {
+  const { normal, layer, face } = cam,
+    [i, j, k] = planes[normal]
+  const { a, b, c, d, sign } = orientation(cam)
   const scale =
     Math.max(
       0.5,
@@ -87,12 +112,16 @@ type Frame = {
   n: number
   parts: Mesh[]
   slice: HTMLCanvasElement | null
+  volume: boolean
   preview: Vec[] | null
   highlight: number
 }
 const axes = ['X', 'Y', 'Z'],
   colors = ['#ff9283', '#75ebc3', '#79aeff']
-export function draw(canvas: HTMLCanvasElement, { cam, n, parts, slice, preview, highlight }: Frame) {
+export function draw(
+  canvas: HTMLCanvasElement,
+  { cam, n, parts, slice, volume, preview, highlight }: Frame,
+) {
   const w = canvas.clientWidth,
     h = canvas.clientHeight,
     ctx = canvas.getContext('2d')!
@@ -142,8 +171,13 @@ export function draw(canvas: HTMLCanvasElement, { cam, n, parts, slice, preview,
     line(upper, '#50769955')
     for (let k = 0; k < 4; k++) line([lower[k], upper[k]], '#50769955')
   }
-  line(corners(layer), '#5889a8aa', 1, '#0c1a29')
-  if (slice) {
+  if (!volume || cam.grid || cam.face) line(corners(layer), '#5889a8aa', 1, volume ? '' : '#0c1a29')
+  if (slice && volume) {
+    const m = (n - 1) / 2
+    const [x, y] = screen([m, m, m]),
+      side = span * n * scale
+    ctx.drawImage(slice, x - side / 2, y - side / 2, side, side)
+  } else if (slice) {
     const [x, y] = screen(p(lo, hi)),
       [u, v] = screen(p(hi, hi)),
       [s, t] = screen(p(lo, lo))
@@ -155,6 +189,8 @@ export function draw(canvas: HTMLCanvasElement, { cam, n, parts, slice, preview,
     ctx.restore()
   }
   if (cam.grid) {
+    ctx.save()
+    if (volume) ctx.globalAlpha = 0.56
     const stride = scale < 5 ? 4 : scale < 10 ? 2 : 1
     for (let u = 0; u < n; u += stride) {
       const color = u === mid ? '#b4ddef4f' : u % 8 === 0 ? '#9cc3e52d' : '#9cc3e514'
@@ -166,6 +202,7 @@ export function draw(canvas: HTMLCanvasElement, { cam, n, parts, slice, preview,
     ctx.setLineDash([5, 5])
     line([p(l, l), p(l, r), p(r, r), p(r, l), p(l, l)], '#b0def861')
     ctx.setLineDash([])
+    ctx.restore()
   }
   // Draw the visible faces of each square rod, split at the active gap.
   const blocks: { lo: Vec; hi: Vec; z: number; color: string[] }[] = []

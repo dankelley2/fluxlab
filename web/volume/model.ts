@@ -7,7 +7,8 @@ export type Design = {
   rods: Rod[]
   feed: { wire: number; at: number } | null
 }
-export type Slice = { normal: number; layer: number; mode: number; gain: number }
+export type VolumeView = { axis: number; alpha: number; rays: number[] }
+export type Slice = { normal: number; layer: number; mode: number; gain: number; volume?: VolumeView }
 export type Mesh = { a: Vec; b: Vec; axis: number; r: number; gap: number }
 export type Core3 = {
   memory: WebAssembly.Memory
@@ -28,6 +29,8 @@ export type Core3 = {
   vol_time(): number
   vol_buffer(k: number): number
   vol_slice(normal: number, layer: number, mode: number, gain: number): number
+  vol_camera(): number
+  vol_render(axis: number, mode: number, gain: number, alpha: number, size: number): number
 }
 export const planes = [
   [1, 2, 0],

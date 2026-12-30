@@ -12,7 +12,7 @@ import {
   type Slice,
   type Vec,
 } from './model'
-import { draw, projection, type Camera, type XY } from './scene'
+import { draw, projection, volumeView, type Camera, type XY } from './scene'
 
 setup()
 const canvas = $<HTMLCanvasElement>('#plot3'),
@@ -36,6 +36,8 @@ const cam: Camera = {
 let project = preset3(1),
   parts = mesh(project),
   tool = 0,
+  volume = false,
+  alternateGrid = false,
   playing = true,
   fixedFraction = 0
 let epoch = 0,
@@ -72,6 +74,7 @@ function render() {
     cam,
     n: project.n,
     parts,
+    volume,
     slice: hasImage && select('field').selectedIndex !== 8 ? bitmap : null,
     preview,
     highlight,
@@ -109,6 +112,7 @@ function cameraUI() {
   btn('face').classList.toggle('selected', cam.face)
   btn('showGrid').classList.toggle('selected', cam.grid)
   text('scale3', Math.round(cam.zoom * 100) + '%')
+  if (volume) needsFrame = true
   dirty = true
 }
 function setPlane(normal: number, layer: number) {
@@ -135,6 +139,10 @@ function setPlane(normal: number, layer: number) {
 }
 function setTool(which: number) {
   tool = which
+  if (tool === 1 && volume) {
+    cam.grid = true
+    cameraUI()
+  }
   drag = null
   preview = null
   highlight = -1
@@ -308,9 +316,31 @@ function viewUI() {
   field.options[9].text = 'Auto · ' + (autoMode() === 1 ? 'H RMS' : field.options[autoMode()].text)
   $('#ramp').classList.toggle('rms', mode < 2)
   $('#ramp').hidden = $('#sensitivity').hidden = mode === 8
+  $('#density').hidden = !volume || mode === 8
   slider(input('gain'))
   invalidate()
 }
+function displayVolume(enabled: boolean) {
+  if (volume === enabled) return
+  volume = enabled
+  ;[cam.grid, alternateGrid] = [alternateGrid, cam.grid]
+  if (volume && tool === 1) cam.grid = true
+  for (const id of ['slice', 'volume']) {
+    const active = (id === 'volume') === volume
+    btn(id).classList.toggle('selected', active)
+    btn(id).setAttribute('aria-pressed', String(active))
+  }
+  cameraUI()
+  viewUI()
+}
+btn('slice').onclick = () => displayVolume(false)
+btn('volume').onclick = () => displayVolume(true)
+input('opacity').oninput = () => {
+  slider(input('opacity'))
+  text('alphaText', input('opacity').value + '%')
+  needsFrame = true
+}
+slider(input('opacity'))
 select('field').onchange = viewUI
 input('gain').oninput = () => {
   slider(input('gain'))
@@ -495,7 +525,8 @@ btn('help').onclick = () =>
  <h3>Build a dipole</h3><p>Choose Blank, XY and Face plane. Select Wire, then λ/2. Drag up from about 72 mm below the center at 1 GHz. Choose Feed and click the middle. A single cell opens across the rod and drives the electric field along it. Choose 3D to orbit.</p>
  <h3>Build in depth</h3><p>After drawing, switch planes to continue at the last endpoint. On XZ or YZ, drag vertically for a Z wire. The slider moves the cutting plane. The dashed box marks the useful area inside the damping layer. Scroll to zoom. Right-drag to orbit in any tool.</p>
  <p>Shift-drag to pan and click the zoom percentage to recenter. Hover over a rod in Orbit for its snapped centerline length and width. Erase removes a segment. Changes to the geometry or mesh restart the fields. Saving preserves dimensions in millimeters. Changing the mesh snaps the original dimensions to cells again.</p>
- <p>Auto shows the magnetic component normal to the slice. When the feed points through that plane, Auto switches to magnetic RMS. The selector also lets you inspect any individual field component.</p>
+ <h3>Explore the wave</h3><p>Slice shows one plane. Volume blends the whole cube from front to back. Choose XY and Face plane to look through every Z layer. Pause and orbit to inspect a single instant. The layer slider still sets the drawing surface. The grid button shows it in the volume.</p>
+ <p>Blue and red show opposite signs. Choose Electric or Magnetic RMS for time-averaged strength. Auto shows the magnetic component normal to the drawing plane, or magnetic RMS when the feed points through it. Raise sensitivity to see weaker fields. Lower opacity to see farther into the cube. Transparency is a display setting. The wires stay visible as an overlay.</p>
  <h3>What is simulated?</h3><p>Six-component Yee FDTD in a 768 mm air cube. Δt = 0.5 Δ/c. Metal is perfect and square in cross-section. Widths round to an odd number of cells. A single hard source drives a sinusoidal field across the gap. The outer eighth of each face uses graded damping that can reflect.</p>
  <p>RMS combines the three staggered components with exponential averaging over about 1.35 cycles. Signed fields show one component of E or impedance-scaled H. The slice is a local field measurement. Check designs on finer grids. There is no round-wire correction, ohmic loss, cable model, feed impedance, SWR or calibrated gain.</p>`,
   )
@@ -515,7 +546,7 @@ document.addEventListener('keydown', (e) => {
   if (k === 'escape') setTool(0)
 })
 
-// Backpressure keeps at most one worker request and one returned plane alive.
+// Backpressure keeps at most one worker request and one returned image alive.
 let worker: Worker,
   forced = false,
   busy = false,
@@ -532,6 +563,7 @@ const view = (): Slice => ({
   layer: cam.layer,
   mode: Math.min(7, fieldMode()),
   gain: +input('gain').value,
+  volume: volume && fieldMode() !== 8 ? volumeView(cam, project.n, +input('opacity').value) : undefined,
 })
 function restart() {
   worker?.terminate()
@@ -569,10 +601,14 @@ function restart() {
     if (data.count) unit = 0.8 * unit + 0.2 * Math.max(0.1, data.ms / data.count)
     text('backend3', data.backend)
     text('elapsed', data.time.toFixed(2) + ' ns')
-    const s = view()
-    if (s.mode === data.slice.mode && s.normal === data.slice.normal && s.layer === data.slice.layer) {
-      if (bitmap.width !== project.n) bitmap.width = bitmap.height = project.n
-      bitmapCtx.putImageData(new ImageData(data.rgba, project.n, project.n), 0, 0)
+    if (
+      fieldMode() === data.slice.mode &&
+      cam.normal === data.slice.normal &&
+      volume === !!data.slice.volume &&
+      (volume || cam.layer === data.slice.layer)
+    ) {
+      if (bitmap.width !== data.size) bitmap.width = bitmap.height = data.size
+      bitmapCtx.putImageData(new ImageData(data.rgba, data.size, data.size), 0, 0)
       hasImage = true
       dirty = true
     }
@@ -622,6 +658,7 @@ function loop(now: number) {
 setTool(0)
 centerOnFeed()
 viewUI()
+if (location.hash === '#volume') displayVolume(true)
 controls()
 restart()
 requestAnimationFrame(loop)

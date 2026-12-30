@@ -4,6 +4,7 @@ pub const S: f32 = 0.5;
 pub const BATCH: usize = 12;
 pub const SIDE_MM: f64 = 768.0;
 type Field = [f32; 4];
+const IMAGE_SIDE: usize = 192;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -24,6 +25,7 @@ pub struct Volume {
     // One uniform per step at WebGPU dynamic offset alignment.
     pub drive: Vec<[f32; 64]>,
     pub image: Vec<[u8; 4]>,
+    pub camera: [f32; 16],
 }
 
 impl Volume {
@@ -59,7 +61,12 @@ impl Volume {
             dt_ns: S as f64 * SIDE_MM / (299.792458 * n as f64),
             phase: 0.,
             drive: vec![[0.; 64]; BATCH],
-            image: vec![[0; 4]; n * n],
+            image: if cpu {
+                vec![[0; 4]; IMAGE_SIDE * IMAGE_SIDE]
+            } else {
+                Vec::new()
+            },
+            camera: [0.; 16],
         }
     }
 
@@ -203,7 +210,7 @@ impl Volume {
         }
     }
 
-    // The renderer returns just one slice. Rows run from high to low V.
+    // Single-slice mode. Rows run from high to low V.
     pub fn slice(&mut self, normal: usize, layer: usize, mode: usize, gain: f32) {
         let n = self.n;
         let [u, v, w] = [[n, n * n, 1], [1, n * n, n], [1, n, n * n]][normal];
@@ -230,6 +237,80 @@ impl Volume {
                 };
                 let rgb = tint.map(|x| (255. * x * a) as u8);
                 self.image[row * n + col] = [rgb[0], rgb[1], rgb[2], 255];
+            }
+        }
+    }
+
+    // Front-to-back orthographic compositing. The camera packs its vectors in
+    // layer coordinates (U, V, depth) so each sample needs four neighbors.
+    pub fn render(&mut self, axis: usize, mode: usize, gain: f32, opacity: f32, size: usize) {
+        assert!(axis < 3 && mode < 8 && size <= IMAGE_SIDE);
+        let n = self.n;
+        let strides = [1, n, n * n];
+        let (su, sv, sw) = (
+            strides[(axis + 1) % 3],
+            strides[(axis + 2) % 3],
+            strides[axis],
+        );
+        let field = if mode == 1 || mode >= 5 {
+            &self.h
+        } else {
+            &self.e
+        };
+        let lane = if mode < 2 { 3 } else { (mode - 2) % 3 };
+        let f = |i: usize| field[i][lane];
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let ray = self.camera;
+        let edge = (n - 1) as f32;
+        for row in 0..size {
+            let y = (row as f32 + 0.5) / size as f32 - 0.5;
+            for col in 0..size {
+                let x = (col as f32 + 0.5) / size as f32 - 0.5;
+                let u0 = ray[0] + ray[4] * x + ray[8] * y;
+                let v0 = ray[1] + ray[5] * x + ray[9] * y;
+                let mut rgb = [0.; 3];
+                let mut alpha = 0.;
+                for layer in 0..n {
+                    let u = u0 + layer as f32 * ray[12];
+                    let v = v0 + layer as f32 * ray[13];
+                    if u < 0. || u > edge || v < 0. || v > edge {
+                        continue;
+                    }
+                    let w = if ray[14] > 0. { layer } else { n - 1 - layer };
+                    let a = (u as usize).min(n - 2);
+                    let b = (v as usize).min(n - 2);
+                    let i = a * su + b * sv + w * sw;
+                    let tx = u - a as f32;
+                    let q = mix(
+                        mix(f(i), f(i + su), tx),
+                        mix(f(i + sv), f(i + su + sv), tx),
+                        v - b as f32,
+                    );
+                    let value = if mode < 2 { q.max(0.).sqrt() } else { q };
+                    let s = (value.abs() * gain).min(1.);
+                    // RMS combines all three components and has no zero
+                    // crossings. Fade low values more to expose the interior.
+                    let density = if mode < 2 { 0.4 * s * s * s } else { s * s };
+                    let weight = (1. - alpha) * (opacity * density).min(1.);
+                    let tint = if mode < 2 {
+                        [0.03 + 0.97 * s * s, 0.52 + 0.42 * s, 1. - 0.68 * s * s]
+                    } else if value < 0. {
+                        [1., 0.13 + 0.30 * s, 0.30 + 0.15 * s]
+                    } else {
+                        [0.08 + 0.24 * s, 0.6 + 0.32 * s, 1.]
+                    };
+                    for k in 0..3 {
+                        rgb[k] += weight * tint[k]
+                    }
+                    alpha += weight;
+                    if alpha > 0.9999 {
+                        break;
+                    }
+                }
+                // ImageData takes straight alpha. Round like RGBA8Unorm.
+                let color = rgb.map(|v| (v * 255. / alpha.max(0.00001) + 0.5) as u8);
+                self.image[row * size + col] =
+                    [color[0], color[1], color[2], (alpha * 255. + 0.5) as u8];
             }
         }
     }

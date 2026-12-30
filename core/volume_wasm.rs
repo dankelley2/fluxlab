@@ -59,3 +59,14 @@ pub fn vol_slice(axis: usize, layer: usize, mode: usize, gain: f32) -> *const u8
         v.image.as_ptr().cast()
     })
 }
+#[no_mangle]
+pub fn vol_camera() -> *mut f32 {
+    with(|v| v.camera.as_mut_ptr())
+}
+#[no_mangle]
+pub fn vol_render(axis: usize, mode: usize, gain: f32, opacity: f32, size: usize) -> *const u8 {
+    with(|v| {
+        v.render(axis, mode, gain, opacity, size);
+        v.image.as_ptr().cast()
+    })
+}

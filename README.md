@@ -4,6 +4,16 @@ This experimental branch adds a six-component electromagnetic solver and a 3D wi
 
 **[Build locally](#build-and-test)**, then open **dist/Fluxlab-3D.html** or visit [3D Lab on the local server](http://127.0.0.1:4174/Fluxlab-3D.html). Keep `index.html` and `Fluxlab-3D.html` together for the links between workspaces. Each page also runs independently.
 
+[![Red and blue magnetic wavefronts around a driven Yagi in the 3D volume view](screenshots/volume-3d.jpg)](screenshots/volume-3d.jpg)
+
+### Look through the wave
+
+Choose **Volume** or [start in Volume on the local server](http://127.0.0.1:4174/Fluxlab-3D.html#volume). Pick **XY → Face plane** to look through every Z layer. Try pausing and dragging in **Orbit** to inspect one instant from different angles. Use **Slice** to isolate one plane again. Switching views leaves the simulation running or paused as you set it.
+
+- Choose **Hz** on the Yagi to follow opposite signs of the magnetic field in blue and red. **Electric RMS** and **Magnetic RMS** show averaged strength.
+- Reduce **Opacity** to see through strong fields. Increase **Sensitivity** to reveal weak ones. Opacity changes only the display. The wires and feed stay visible over the field.
+- The layer slider always sets the drawing plane. Toggle the grid to see the plane inside the volume. Selecting **Wire** brings it back automatically.
+
 | ![Field slice through the 3D Yagi with four passive rods](screenshots/antenna-3d.jpg) | ![Bent dipole with wires along all three axes and a vertical gap](screenshots/bent-3d.jpg) |
 | --- | --- |
 | **Yagi–Uda** · Move the slice away from the elements. Erase one director and watch the field after it settles. | **Bent dipole** · Orbit the two ends and switch between XY, XZ and YZ to see the field away from the wires. |
@@ -18,7 +28,9 @@ This experimental branch adds a six-component electromagnetic solver and a 3D wi
 
 ### 3D model and limits
 
-The 768 mm air cube uses a [3D Yee grid](https://eecs.wsu.edu/~schneidj/ufdtd/chap9.pdf) with E on edges, H on faces, cΔt/Δ = 0.5 and 32-bit fields. Each outer eighth has graded damping. Expect some reflection from the boundary. The field display samples a single plane through the computed volume. RMS combines the three staggered samples of E or impedance-scaled H with exponential averaging over roughly 1.35 cycles.
+The 768 mm air cube uses a [3D Yee grid](https://eecs.wsu.edu/~schneidj/ufdtd/chap9.pdf) with E on edges, H on faces, cΔt/Δ = 0.5 and 32-bit fields. Each outer eighth has graded damping. Expect some reflection from the boundary. RMS combines the three staggered samples of E or impedance-scaled H with exponential averaging over roughly 1.35 cycles.
+
+Volume casts orthographic rays through the entire field. Each ray samples successive layers along the most face-on grid axis and interpolates the four neighboring samples in each layer. It blends colors from front to back until it leaves the cube or reaches 99.99% opacity. A sample of opacity α adds (1 − accumulated opacity) × α to the ray. Each sample's opacity depends on field strength, the opacity slider, cell pitch and viewing angle. Overlapping colors are a visual mixture. Use Slice for the sign of the field at a specific location.
 
 | Grid | Cell pitch | Field and material buffers per solver |
 | --- | --- | --- |
@@ -26,13 +38,13 @@ The 768 mm air cube uses a [3D Yee grid](https://eecs.wsu.edu/~schneidj/ufdtd/ch
 | 96³ | 8 mm | 33.75 MiB |
 | 128³ | 6 mm | 80 MiB |
 
-Memory estimates cover two four-float buffers and an eight-byte material record per cell. GPU operation also keeps a host material copy and small staging buffers. Only the active RGBA slice returns to the editor during use.
+Memory estimates cover two four-float buffers and an eight-byte material record per cell. GPU operation also keeps a host material copy and small staging buffers. Only the finished RGBA image returns to the editor. The volume projection uses 384 × 384 pixels on WebGPU and 160 × 160 or 192 × 192 on WASM. Changing the projection resolution leaves the simulation mesh intact.
 
 Rods are square perfect conductors aligned with X, Y or Z. Pinning all twelve electric edges of each metal voxel enforces zero tangential E. The hard sinusoidal drive sets the axial edges of one gap. A wire's displayed length is the distance between the first and last voxel centers. Its full metal envelope extends half a cell past each endpoint. Widths snap to 1, 3 or 5 cells. Check the hover readout after changing meshes. Each remesh uses the stored physical dimensions.
 
 Compare relative fields and symmetry across several meshes. The smallest resolved side is 6 mm. A thin round wire requires a finer mesh or a [thin-wire formulation](https://research-repository.griffith.edu.au/server/api/core/bitstreams/b5f430cb-7723-5ef2-92e6-feb648632ba9/content#page=65). The prototype omits finite conductivity, cable effects, source impedance, matching, calibrated gain and a near-to-far-field transform. Use a validated antenna solver and measurements to evaluate a real build.
 
-**Implementation** · `core/volume.rs` and `core/volume_wasm.rs` implement the Rust reference solver, materials and drive. `web/volume/` contains the editor, worker, WebGPU dispatch and shaders. `npm test` includes 3D checks for geometry, axial symmetry, field propagation, passive elements and stability. `npm run bench:3d` compares both solvers on all three grids and checks the rendered slice with Dawn.
+**Implementation** · `core/volume.rs` and `core/volume_wasm.rs` implement the Rust reference solver, materials and drive. `web/volume/` contains the editor, worker, WebGPU dispatch and shaders. `npm test` includes 3D checks for geometry, axial symmetry, field propagation, passive elements, stability, ray alignment and transparency. `npm run bench:3d` compares both solvers on all three grids and checks the rendered slice and volume with Dawn. The throughput test runs 12 steps per batch with one slice render on the GPU. Use the browser counters to measure interactive volume performance.
 
 ## 2D electromagnetic wave sandbox
 

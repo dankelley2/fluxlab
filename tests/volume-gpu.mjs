@@ -6,7 +6,8 @@ Object.assign(globalThis, globals)
 const [{ text }] = (
   await build({
     stdin: {
-      contents: "export * from './web/volume/gpu.ts'; export * from './web/volume/model.ts'",
+      contents:
+        "export * from './web/volume/gpu.ts'; export * from './web/volume/model.ts';export * from './web/volume/scene.ts'",
       resolveDir: process.cwd(),
     },
     bundle: true,
@@ -15,7 +16,7 @@ const [{ text }] = (
     loader: { '.wgsl': 'text' },
   })
 ).outputFiles
-const { GridGPU, stamp, mesh, preset3 } = await import(
+const { GridGPU, stamp, mesh, preset3, volumeView } = await import(
   'data:text/javascript;base64,' + Buffer.from(text).toString('base64')
 )
 const provider = create([])
@@ -45,7 +46,33 @@ function error(x, y) {
   for (let i = 0; i < x.length; i++) max = Math.max(max, Math.abs(x[i] - y[i]))
   return max
 }
-for (const n of [128, 96, 64]) {
+// Batch the small reference images into a single final readback. Some
+// Windows Dawn builds fail when interleaving texture and field mappings.
+const sizes = [128, 96, 64],
+  size = 128
+const angles = [
+  [2, 7, 0.79, -0.47],
+  [0, 0, 1.1, 2.1],
+  [1, 1, 1.2, 0.3],
+  [2, 4, 0.24, 1.12],
+]
+const images = []
+const buffer = device.createBuffer({
+  size: 4 * (64 * 64 + sizes.length * angles.length * size * size),
+  usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+})
+let offset = 0
+function capture(texture, cpuImage, label) {
+  const encoder = device.createCommandEncoder()
+  encoder.copyTextureToBuffer({ texture }, { buffer, offset, bytesPerRow: texture.width * 4 }, [
+    texture.width,
+    texture.height,
+  ])
+  device.queue.submit([encoder.finish()])
+  images.push({ offset, cpuImage: cpuImage.slice(), label })
+  offset += cpuImage.length
+}
+for (const n of sizes) {
   a.vol_init(n, 1)
   b.vol_init(n, 0)
   const grid = new GridGPU(device, n)
@@ -87,21 +114,52 @@ for (const n of [128, 96, 64]) {
     Math.round(gpu),
   )
   if (n === 64) {
-    const rgba = new Uint8Array(
-      await read(4 * n * n, (enc, buffer) =>
-        enc.copyTextureToBuffer({ texture }, { buffer, bytesPerRow: n * 4 }, [n, n]),
-      ),
-    )
     const cpuImage = new Uint8Array(
       a.memory.buffer,
       a.vol_slice(view.normal, view.layer, view.mode, view.gain),
       4 * n * n,
     )
-    const delta = error(rgba, cpuImage)
-    assert(delta <= 2, 'slice pixel mismatch ' + delta)
-    console.log('PASS simulated XZ slice, max channel difference', delta)
+    capture(texture, cpuImage, 'XZ slice')
   }
+  const output = device.createTexture({
+    size: [size, size],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+  })
+  for (const [normal, mode, tilt, yaw] of angles) {
+    const volume = volumeView({ normal, tilt, yaw, face: false }, n, 48)
+    const { axis, alpha, rays } = volume
+    new Float32Array(a.memory.buffer, a.vol_camera(), 16).set(rays)
+    await grid.frame(b, 0, 1, { ...view, normal, volume, mode }, output)
+    const cpuImage = new Uint8Array(
+      a.memory.buffer,
+      a.vol_render(axis, mode, view.gain, alpha, size),
+      4 * size * size,
+    )
+    capture(output, cpuImage, n + '³ volume, axis ' + axis + ' mode ' + mode)
+  }
+  output.destroy()
   texture.destroy()
   grid.destroy()
 }
+await buffer.mapAsync(GPUMapMode.READ)
+const mapped = buffer.getMappedRange()
+for (const { offset, cpuImage, label } of images) {
+  const gpuImage = new Uint8Array(mapped, offset, cpuImage.length)
+  let worst = 0,
+    visible = 0
+  for (let i = 0; i < cpuImage.length; i += 4) {
+    const ca = cpuImage[i + 3],
+      ga = gpuImage[i + 3]
+    visible += Number(ca > 2)
+    worst = Math.max(worst, Math.abs(ca - ga))
+    for (let j = i; j < i + 3; j++)
+      worst = Math.max(worst, Math.abs(cpuImage[j] * ca - gpuImage[j] * ga) / 255)
+  }
+  assert(visible > 40, 'Expected visible volume')
+  assert(worst <= 3, label + ' projected RGBA mismatch ' + worst)
+  console.log('PASS ' + label + ', peak premultiplied channel difference', worst.toFixed(2))
+}
+buffer.unmap()
+buffer.destroy()
 device.destroy()

@@ -13,7 +13,7 @@ const [{ text }] = (
     format: 'esm',
   })
 ).outputFiles
-const { mesh, preset3, projection, stamp, xyz } = await import(
+const { mesh, preset3, projection, stamp, xyz, volumeView } = await import(
   'data:text/javascript;base64,' + Buffer.from(text).toString('base64')
 )
 for (const n of [64, 96, 128]) {
@@ -28,6 +28,17 @@ for (const n of [64, 96, 128]) {
       const view = projection(n, cam, 781, 502)
       const p = xyz(normal, 12, 17, cam.layer)
       assert.deepEqual(view.pick(view.screen(p)), p)
+      const { axis, rays } = volumeView(cam, n, 50)
+      const center = view.screen([(n - 1) / 2, (n - 1) / 2, (n - 1) / 2])
+      const [du, dv] = view.screen(p).map((v, k) => (v - center[k]) / (view.scale * n * 1.75))
+      const layer = Math.abs(rays[2] - p[axis])
+      for (let k = 0; k < 3; k++) {
+        const sample = rays[k] + rays[k + 4] * du + rays[k + 8] * dv + rays[k + 12] * layer
+        assert(
+          Math.abs(sample - p[(axis + k + 1) % 3]) < 1e-6,
+          'Volume ray must pass through the projected wire',
+        )
+      }
     }
 }
 const blank = preset3(4)
@@ -114,6 +125,43 @@ stamp(w, mesh(preset3(4, n)))
 advance(5)
 assert(get(1).every((q) => q === 0) && get(2).every((q) => q === 0))
 console.log('PASS empty volume remains dark')
+
+// A face-on 112px viewport has exactly one pixel per cell at 64³.
+// Put two opposite-signed samples on the first and last layer of one ray.
+const side = 112
+for (const normal of [0, 1, 2]) {
+  const render = (opacity) => {
+    const { axis, rays, alpha } = volumeView({ normal, face: true }, n, opacity)
+    assert.equal(axis, normal)
+    new Float32Array(w.memory.buffer, w.vol_camera(), 16).set(rays)
+    const ptr = w.vol_render(axis, 2, 1, alpha, side)
+    const offset = 4 * (side * (side / 2 - 1) + side / 2)
+    return new Uint8Array(w.memory.buffer, ptr + offset, 4).slice()
+  }
+  const set = (depth, q) => {
+    const [x, y, z] = xyz(normal, 0, 0, depth - c)
+    get(1)[4 * index(x, y, z)] = q
+  }
+  w.vol_reset(1)
+  assert.equal(render(100)[3], 0)
+  const near = normal === 1 ? 0 : n - 1,
+    far = n - 1 - near
+  set(far, -0.5)
+  const back = render(50)
+  assert(back[0] > back[2] && back[3] > 0)
+  set(near, 0.5)
+  const both = render(50)
+  assert(both[3] > back[3] && both[2] > both[0])
+  assert(Math.abs(both[3] - (2 * back[3] - back[3] ** 2 / 255)) < 2)
+  assert(render(25)[3] < both[3])
+  assert.equal(render(0)[3], 0)
+  set(far, 0)
+  assert(render(50)[0] < both[0])
+  set(near, 0)
+  for (let layer = 0; layer < n; layer++) set(layer, 0.05)
+  assert(Math.abs(render(50)[3] - 255 * (1 - (1 - 1.125 * 0.05 ** 2) ** n)) < 1)
+}
+console.log('PASS all depth layers, ray alignment, front-to-back blending and opacity on X, Y and Z')
 
 // Sample two equidistant points near a driven dipole, then add passive rods.
 // This tests local directionality and makes no far-field gain assumption.

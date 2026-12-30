@@ -3,7 +3,7 @@ import display from './slice.wgsl'
 import type { Core3, Slice } from './model'
 
 // Each dispatch reads the other field, then writes only its own sample.
-// The dispatch boundary orders the two half-steps. Only the slice is presented.
+// The dispatch boundary orders the two half-steps. The fields stay on the GPU.
 export class GridGPU {
   private material: GPUBuffer
   readonly e: GPUBuffer
@@ -15,7 +15,7 @@ export class GridGPU {
   private pipeline: GPURenderPipeline
   private fields: GPUBindGroup
   private screen: GPUBindGroup
-  private params = new Uint32Array(8)
+  private params = new Uint32Array(24)
   private floats = new Float32Array(this.params.buffer)
   constructor(
     private device: GPUDevice,
@@ -31,7 +31,7 @@ export class GridGPU {
     this.e = alloc(n ** 3 * 16)
     this.h = alloc(n ** 3 * 16)
     this.batch = alloc(12 * 256, GPUBufferUsage.UNIFORM)
-    this.view = alloc(32, GPUBufferUsage.UNIFORM)
+    this.view = alloc(this.params.byteLength, GPUBufferUsage.UNIFORM)
     const layout = device.createBindGroupLayout({
       entries: [0, 1, 2, 3].map((binding) => ({
         binding,
@@ -93,6 +93,12 @@ export class GridGPU {
     }
     this.params.set([n, slice.normal, slice.layer, slice.mode])
     this.floats[4] = slice.gain
+    this.floats[5] = slice.volume ? target.width : 0
+    if (slice.volume) {
+      this.floats[6] = slice.volume.alpha
+      this.params[7] = slice.volume.axis
+      this.floats.set(slice.volume.rays, 8)
+    }
     d.queue.writeBuffer(this.view, 0, this.params)
     const render = enc.beginRenderPass({
       colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store' }],
@@ -104,8 +110,8 @@ export class GridGPU {
     if (pixels)
       enc.copyTextureToBuffer(
         { texture: target },
-        { buffer: pixels, bytesPerRow: Math.ceil(n / 64) * 256 },
-        [n, n],
+        { buffer: pixels, bytesPerRow: Math.ceil(target.width / 64) * 256 },
+        [target.width, target.height],
       )
     d.queue.submit([enc.finish()])
     if (!pixels) await d.queue.onSubmittedWorkDone()

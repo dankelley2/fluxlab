@@ -176,6 +176,7 @@
   box-shadow: 0 5px 18px #01030755;
 }
 #corner,
+#depthMode,
 #lens {
   position: absolute;
   top: 16px;
@@ -186,6 +187,29 @@
 }
 #lens {
   right: 18px;
+}
+#depthMode {
+  left: 50%;
+  transform: translateX(-50%);
+}
+#density {
+  border-left: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  margin-left: 6px;
+  padding: 0 9px 0 12px;
+  gap: 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+#density input {
+  width: 88px;
+}
+#density output {
+  width: 4ch;
+  text-align: right;
+  color: var(--mint);
+  font: 500 12px var(--mono);
 }
 .lab .glass button {
   height: 31px;
@@ -278,6 +302,14 @@
 .lab dialog {
   max-height: 85dvh;
 }
+@media (max-width: 1050px) {
+  #depthMode {
+    top: 65px;
+  }
+  #notice {
+    top: 112px;
+  }
+}
 @media (max-width: 1000px) {
   #panel {
     width: 242px;
@@ -345,6 +377,17 @@
   }
   #lens {
     right: 6px;
+  }
+  #depthMode {
+    top: 54px;
+    font-size: 12px;
+  }
+  #density {
+    gap: 6px;
+    padding-inline: 8px 5px;
+  }
+  #density input {
+    width: clamp(48px, 17vw, 82px);
   }
   #dock3 button {
     padding: 0 6px;

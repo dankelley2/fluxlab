@@ -91,7 +91,7 @@
       </div>
       <div id="stage">
         <div id="camera">
-          <canvas id="plot3" aria-label="Interactive 3D wire layout and field slice"></canvas>
+          <canvas id="plot3" aria-label="Interactive 3D wire layout and field visualization"></canvas>
           <div id="corner" class="glass">
             <button id="space">3D</button
             ><button id="face" title="Look straight at the active plane">Face plane</button>
@@ -101,6 +101,17 @@
             <button id="minus" data-icon="Minus" title="Zoom out"></button>
             <button id="scale3" title="Fit design">100%</button>
             <button id="plus" data-icon="Plus" title="Zoom in"></button>
+          </div>
+          <div id="depthMode" class="glass" role="group" aria-label="Field visualization">
+            <button id="slice" aria-pressed="true" class="selected" title="Show the drawing plane">
+              Slice
+            </button>
+            <button id="volume" aria-pressed="false" title="Blend every layer of the field">Volume</button>
+            <label id="density" for="opacity" hidden
+              >Opacity
+              <input type="range" id="opacity" min="0" max="100" value="40" aria-label="Volume opacity" />
+              <output id="alphaText" for="opacity">40%</output>
+            </label>
           </div>
           <div id="notice" role="status" hidden></div>
           <div id="toolbox">
