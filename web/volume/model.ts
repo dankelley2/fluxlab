@@ -2,6 +2,7 @@ export type Vec = [number, number, number]
 export type Rod = { a: Vec; b: Vec; width: number }
 export type Feed = { id: number; wire: number; at: number; amp: number; phase: number }
 export const maxFeeds = 16
+export const meshSizes = [64, 96, 128, 256, 512]
 export type Design = {
   format: 'fluxlab-3d-2'
   n: number
@@ -15,6 +16,9 @@ export type Mesh = { a: Vec; b: Vec; axis: number; r: number; gaps: { id: number
 export type Core3 = {
   memory: WebAssembly.Memory
   vol_init(n: number, cpu: number): void
+  vol_section(n: number, first: number, end: number): void
+  vol_magnetic(ghz: number): void
+  vol_pack(mode: number): number
   vol_reset(geometry: number): void
   vol_rod(
     x: number,
@@ -107,7 +111,7 @@ export function mesh(s: Design): Mesh[] {
   if (
     !s ||
     s.format !== 'fluxlab-3d-2' ||
-    ![64, 96, 128].includes(s.n) ||
+    !meshSizes.includes(s.n) ||
     !Number.isFinite(s.mhz) ||
     s.mhz < 400 ||
     s.mhz > 1800 ||
@@ -157,7 +161,6 @@ export function mesh(s: Design): Mesh[] {
     if (a[k] > b[k]) [a[k], b[k]] = [b[k], a[k]]
     if (a[k] === b[k]) throw Error('A wire collapses on this grid. Use a finer mesh.')
     const r = Math.max(0, Math.round((rod.width / d - 1) / 2))
-    if (r > 2) throw Error('This wire spans more than five cells. Reduce its width or use a coarser mesh.')
     if (a.some((x, j) => x - (k === j ? 0 : r) < n / 8 || b[j] + (k === j ? 0 : r) >= n - n / 8))
       throw Error('Leave the shaded edge clear for absorbing boundaries.')
     const gaps = feeds

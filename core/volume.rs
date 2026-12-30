@@ -18,6 +18,11 @@ pub struct Material {
 
 pub struct Volume {
     pub n: usize,
+    // Local Z range including one halo plane at each internal boundary.
+    first: usize,
+    layers: usize,
+    // A single scalar channel is assembled only for the split CPU renderer.
+    channel: Vec<f32>,
     pub cells: Vec<Material>,
     pub e: Vec<Field>,
     pub h: Vec<Field>,
@@ -33,8 +38,14 @@ pub struct Volume {
 
 impl Volume {
     pub fn new(n: usize, cpu: bool) -> Self {
-        assert!(matches!(n, 64 | 96 | 128));
-        let len = n * n * n;
+        Self::section(n, cpu, 0, n)
+    }
+
+    pub fn section(n: usize, cpu: bool, first: usize, end: usize) -> Self {
+        assert!(matches!(n, 64 | 96 | 128 | 256 | 512));
+        assert!(first + 2 < end && end <= n);
+        let layers = end - first;
+        let len = n * n * layers;
         let mut cells = Vec::with_capacity(len);
         let depth = n / 8;
         let loss: Vec<f32> = (0..=depth)
@@ -43,7 +54,7 @@ impl Volume {
                 (-5.0 * t * t * t / depth as f32).exp()
             })
             .collect();
-        for z in 0..n {
+        for z in first..end {
             for y in 0..n {
                 for x in 0..n {
                     let d = x.min(y).min(z).min(n - 1 - x.max(y).max(z));
@@ -57,6 +68,13 @@ impl Volume {
         let alloc = || if cpu { vec![[0.; 4]; len] } else { Vec::new() };
         Self {
             n,
+            first,
+            layers,
+            channel: if layers == n {
+                Vec::new()
+            } else {
+                vec![0.; if first == 0 { n * n * n } else { len }]
+            },
             cells,
             e: alloc(),
             h: alloc(),
@@ -66,7 +84,7 @@ impl Volume {
             sources: [[0.; 2]; FEEDS],
             drive: vec![[0.; 64]; BATCH],
             image: if cpu {
-                vec![[0; 4]; IMAGE_SIDE * IMAGE_SIDE]
+                vec![[0; 4]; IMAGE_SIDE.max(n).pow(2)]
             } else {
                 Vec::new()
             },
@@ -98,7 +116,7 @@ impl Volume {
         feed: usize,
     ) -> bool {
         let n = self.n;
-        if radius > 2 || (0..3).filter(|&k| a[k] != b[k]).count() != 1 {
+        if radius > 20 || (0..3).filter(|&k| a[k] != b[k]).count() != 1 {
             return false;
         }
         let axis = (0..3).find(|&k| a[k] != b[k]).unwrap();
@@ -121,7 +139,10 @@ impl Volume {
             self.sources[feed] = [1., 0.];
         }
         let strides = [1, n, n * n];
-        for z in a[2]..=b[2] {
+        // A voxel immediately below this section also owns edges on its
+        // first plane. Clip the edges individually at the section boundary.
+        let base = self.first * n * n;
+        for z in a[2].max(self.first.saturating_sub(1))..=b[2].min(self.first + self.layers - 1) {
             for y in a[1]..=b[1] {
                 for x in a[0]..=b[0] {
                     let idx = x + n * (y + n * z);
@@ -140,7 +161,9 @@ impl Volume {
                         let u = strides[(k + 1) % 3];
                         let v = strides[(k + 2) % 3];
                         for i in [idx, idx + u, idx + v, idx + u + v] {
-                            self.cells[i].mask |= bit;
+                            if let Some(cell) = self.cells.get_mut(i.wrapping_sub(base)) {
+                                cell.mask |= bit;
+                            }
                         }
                     }
                 }
@@ -160,6 +183,8 @@ impl Volume {
 
     pub fn advance(&mut self, count: usize, ghz: f64) {
         assert!(count <= BATCH && (0.4..=1.8).contains(&ghz));
+        // Split domains synchronize H externally between each pair of updates.
+        assert!(self.layers == self.n || count <= 1);
         let delta = ghz * self.dt_ns;
         let alpha = (1. - (-delta / 1.35).exp()) as f32;
         for k in 0..count {
@@ -179,16 +204,23 @@ impl Volume {
             self.drive[k][..4].copy_from_slice(&[self.n as f32, 0., alpha, S]);
             self.drive[k][4..4 + FEEDS].copy_from_slice(&samples);
             if !self.e.is_empty() {
-                self.step(&samples, alpha);
+                if self.layers == self.n {
+                    self.magnetic(alpha);
+                }
+                self.electric(&samples, alpha);
             }
         }
     }
 
-    fn step(&mut self, drive: &[f32; FEEDS], alpha: f32) {
+    pub fn section_magnetic(&mut self, ghz: f64) {
+        self.magnetic((1. - (-ghz * self.dt_ns / 1.35).exp()) as f32)
+    }
+
+    fn magnetic(&mut self, alpha: f32) {
         let (n, e, h, m) = (self.n, &mut self.e, &mut self.h, &self.cells);
         let plane = n * n;
         // The untouched exterior shell is held at zero, behind the sponge.
-        for z in 1..n - 1 {
+        for z in 1..self.layers - 1 {
             for y in 1..n - 1 {
                 let j = z * plane + y * n;
                 for i in j + 1..j + n - 1 {
@@ -202,7 +234,12 @@ impl Volume {
                 }
             }
         }
-        for z in 1..n - 1 {
+    }
+
+    fn electric(&mut self, drive: &[f32; FEEDS], alpha: f32) {
+        let (n, e, h, m) = (self.n, &mut self.e, &self.h, &self.cells);
+        let plane = n * n;
+        for z in 1..self.layers - 1 {
             for y in 1..n - 1 {
                 let j = z * plane + y * n;
                 for i in j + 1..j + n - 1 {
@@ -235,6 +272,23 @@ impl Volume {
         }
     }
 
+    // Export just the requested scalar, excluding duplicate halo planes.
+    // The first section has room for the entire channel for ray casting.
+    pub fn pack(&mut self, mode: usize) -> *mut f32 {
+        let first = usize::from(self.first != 0) * self.n * self.n;
+        let end = (self.layers - usize::from(self.first + self.layers != self.n)) * self.n * self.n;
+        let field = if mode == 1 || mode >= 5 {
+            &self.h
+        } else {
+            &self.e
+        };
+        let lane = if mode < 2 { 3 } else { (mode - 2) % 3 };
+        for (out, f) in self.channel.iter_mut().zip(&field[first..end]) {
+            *out = f[lane]
+        }
+        self.channel.as_mut_ptr()
+    }
+
     // Single-slice mode. Rows run from high to low V.
     pub fn slice(&mut self, normal: usize, layer: usize, mode: usize, gain: f32) {
         let n = self.n;
@@ -242,16 +296,17 @@ impl Volume {
         for row in 0..n {
             for col in 0..n {
                 let i = col * u + (n - 1 - row) * v + layer * w;
-                let f = if mode == 1 || mode >= 5 {
-                    self.h[i]
+                let q = if !self.channel.is_empty() {
+                    self.channel[i]
                 } else {
-                    self.e[i]
+                    let f = if mode == 1 || mode >= 5 {
+                        self.h[i]
+                    } else {
+                        self.e[i]
+                    };
+                    f[if mode < 2 { 3 } else { (mode - 2) % 3 }]
                 };
-                let val = if mode < 2 {
-                    f[3].max(0.).sqrt()
-                } else {
-                    f[(mode - 2) % 3]
-                };
+                let val = if mode < 2 { q.max(0.).sqrt() } else { q };
                 let a = (val.abs() * gain).sqrt().min(1.);
                 let tint = if mode < 2 {
                     [0.05 + 0.9 * a.powi(3), 0.9, 1. - 0.65 * a * a]
@@ -283,7 +338,13 @@ impl Volume {
             &self.e
         };
         let lane = if mode < 2 { 3 } else { (mode - 2) % 3 };
-        let f = |i: usize| field[i][lane];
+        let f = |i: usize| {
+            if self.channel.is_empty() {
+                field[i][lane]
+            } else {
+                self.channel[i]
+            }
+        };
         let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
         let ray = self.camera;
         let edge = (n - 1) as f32;

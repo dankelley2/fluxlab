@@ -77,13 +77,8 @@
         </section>
         <section>
           <h2><span data-icon="Settings2"></span>Domain</h2>
-          <label
-            >Mesh<select id="resolution">
-              <option value="64">64³ · 12 mm</option>
-              <option value="96">96³ · 8 mm</option>
-              <option value="128">128³ · 6 mm</option>
-            </select></label
-          >
+          <label>Mesh<select id="resolution" aria-describedby="memory3"></select></label>
+          <div class="pair" id="memory3" hidden></div>
           <label
             >Compute<select id="engine">
               <option>Auto</option>

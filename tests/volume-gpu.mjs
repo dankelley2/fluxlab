@@ -98,7 +98,7 @@ for (const n of sizes) {
   stamp(b, mesh(scene))
   tune(a, scene.feeds)
   tune(b, scene.feeds)
-  grid.reset(b)
+  await grid.reset(b)
   const change = [
     { ...scene.feeds[0], amp: 0, phase: 90 },
     { ...scene.feeds[1], amp: 0.55, phase: 233 },

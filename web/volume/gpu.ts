@@ -4,12 +4,21 @@ import type { Core3, Slice } from './model'
 
 const driveBytes = (4 + 16) * 4 // Step parameters followed by 16 gap samples.
 
+// Large meshes split both fields at the middle XY plane. One half-field is
+// the same size as the material buffer. Request only the limits we use.
+export function meshLimits(n: number) {
+  const size = Math.max(128 * 1024 * 1024, 8 * n ** 3)
+  return { maxStorageBufferBindingSize: size, maxBufferSize: Math.max(256 * 1024 * 1024, size) }
+}
+
 // Each dispatch reads the other field, then writes only its own sample.
 // The dispatch boundary orders the two half-steps. The fields stay on the GPU.
 export class GridGPU {
   private material: GPUBuffer
   readonly e: GPUBuffer
   readonly h: GPUBuffer
+  private eHi: GPUBuffer
+  private hHi: GPUBuffer
   private batch: GPUBuffer
   private view: GPUBuffer
   private magnetic: GPUComputePipeline
@@ -29,13 +38,17 @@ export class GridGPU {
         size,
         usage: usage | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
       })
+    const split = n >= 256 ? n ** 3 / 2 : 0xffffffff
+    const size = Math.min(n ** 3, split) * 16
     this.material = alloc(n ** 3 * 8)
-    this.e = alloc(n ** 3 * 16)
-    this.h = alloc(n ** 3 * 16)
+    this.e = alloc(size)
+    this.h = alloc(size)
+    this.eHi = alloc(n >= 256 ? size : 16)
+    this.hHi = alloc(n >= 256 ? size : 16)
     this.batch = alloc(12 * 256, GPUBufferUsage.UNIFORM)
     this.view = alloc(this.params.byteLength, GPUBufferUsage.UNIFORM)
     const layout = device.createBindGroupLayout({
-      entries: [0, 1, 2, 3].map((binding) => ({
+      entries: [0, 1, 2, 3, 4, 5].map((binding) => ({
         binding,
         visibility: GPUShaderStage.COMPUTE,
         buffer:
@@ -47,12 +60,15 @@ export class GridGPU {
     const code = device.createShaderModule({ code: solver })
     const computeLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
     const pass = (entryPoint: string) =>
-      device.createComputePipeline({ layout: computeLayout, compute: { module: code, entryPoint } })
+      device.createComputePipeline({
+        layout: computeLayout,
+        compute: { module: code, entryPoint, constants: { split } },
+      })
     this.magnetic = pass('magnetic')
     this.electric = pass('electric')
     this.fields = device.createBindGroup({
       layout,
-      entries: [this.batch, this.material, this.e, this.h].map((buffer, binding) => ({
+      entries: [this.batch, this.material, this.e, this.h, this.eHi, this.hHi].map((buffer, binding) => ({
         binding,
         resource: { buffer, size: binding === 0 ? driveBytes : buffer.size },
       })),
@@ -61,19 +77,34 @@ export class GridGPU {
     this.pipeline = device.createRenderPipeline({
       layout: 'auto',
       vertex: { module: vis, entryPoint: 'vertex' },
-      fragment: { module: vis, entryPoint: 'slice', targets: [{ format }] },
+      fragment: { module: vis, entryPoint: 'slice', targets: [{ format }], constants: { split } },
     })
     this.screen = device.createBindGroup({
       layout: this.pipeline.getBindGroupLayout(0),
-      entries: [this.view, this.e, this.h].map((buffer, binding) => ({ binding, resource: { buffer } })),
+      entries: [this.view, this.e, this.h, this.eHi, this.hHi].map((buffer, binding) => ({
+        binding,
+        resource: { buffer },
+      })),
     })
   }
-  reset(w: Core3) {
+  async reset(w: Core3) {
     const d = this.device,
       enc = d.createCommandEncoder()
-    d.queue.writeBuffer(this.material, 0, w.memory.buffer, w.vol_buffer(0), this.material.size)
+    const chunk = 32 * 1024 * 1024
+    for (let offset = 0; offset < this.material.size; offset += chunk) {
+      d.queue.writeBuffer(
+        this.material,
+        offset,
+        w.memory.buffer,
+        w.vol_buffer(0) + offset,
+        Math.min(chunk, this.material.size - offset),
+      )
+      if ((offset + chunk) % (4 * chunk) === 0) await d.queue.onSubmittedWorkDone()
+    }
     enc.clearBuffer(this.e)
     enc.clearBuffer(this.h)
+    enc.clearBuffer(this.eHi)
+    enc.clearBuffer(this.hHi)
     d.queue.submit([enc.finish()])
   }
   async frame(w: Core3, count: number, freq: number, slice: Slice, target: GPUTexture, pixels?: GPUBuffer) {
@@ -119,6 +150,6 @@ export class GridGPU {
     if (!pixels) await d.queue.onSubmittedWorkDone()
   }
   destroy() {
-    for (const b of [this.batch, this.material, this.e, this.h, this.view]) b.destroy()
+    for (const b of [this.batch, this.material, this.e, this.h, this.eHi, this.hHi, this.view]) b.destroy()
   }
 }

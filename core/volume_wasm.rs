@@ -12,6 +12,18 @@ pub fn vol_init(n: usize, cpu: bool) {
     })
 }
 #[no_mangle]
+pub fn vol_section(n: usize, first: usize, end: usize) {
+    VOLUME.with_borrow_mut(|v| *v = Some(Volume::section(n, true, first, end)))
+}
+#[no_mangle]
+pub fn vol_magnetic(ghz: f64) {
+    with(|v| v.section_magnetic(ghz))
+}
+#[no_mangle]
+pub fn vol_pack(mode: usize) -> *mut f32 {
+    with(|v| v.pack(mode))
+}
+#[no_mangle]
 pub fn vol_reset(geometry: bool) {
     with(|v| v.reset(geometry))
 }

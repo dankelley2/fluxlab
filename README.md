@@ -39,19 +39,31 @@ The 768 mm air cube uses a [3D Yee grid](https://eecs.wsu.edu/~schneidj/ufdtd/ch
 
 Volume casts orthographic rays through the entire field. Each ray samples successive layers along the most face-on grid axis and interpolates the four neighboring samples in each layer. It blends colors from front to back until it leaves the cube or reaches 99.99% opacity. A sample of opacity α adds (1 − accumulated opacity) × α to the ray. Each sample's opacity depends on field strength, the opacity slider, cell pitch and viewing angle. Overlapping colors are a visual mixture. Use Slice for the sign of the field at a specific location.
 
-| Grid | Cell pitch | Field and material buffers per solver |
-| --- | --- | --- |
-| 64³ | 12 mm | 10 MiB |
-| 96³ | 8 mm | 33.75 MiB |
-| 128³ | 6 mm | 80 MiB |
+Choose **Domain → Mesh** to change resolution. The cube stays 768 mm across. Each doubling of the grid side uses eight times as many cells and twice as many steps per simulated nanosecond. Start at 96³ and switch to a finer mesh to inspect small gaps or thin elements.
 
-Memory estimates cover two four-float buffers and an eight-byte material record per cell. GPU operation also keeps a host material copy and small staging buffers. Only the finished RGBA image returns to the editor. The volume projection uses 384 × 384 pixels on WebGPU and 160 × 160 or 192 × 192 on WASM. Changing the projection resolution leaves the simulation mesh intact.
+| Grid | Cells | Cell pitch | Field and material buffers |
+| --- | ---: | ---: | ---: |
+| 64³ | 262,144 | 12 mm | 10 MiB |
+| 96³ (default) | 884,736 | 8 mm | 33.75 MiB |
+| 128³ | 2,097,152 | 6 mm | 80 MiB |
+| 256³ | 16,777,216 | 3 mm | 640 MiB |
+| 512³ | 134,217,728 | 1.5 mm | 5 GiB |
 
-Rods are square perfect conductors aligned with X, Y or Z. Pinning all twelve electric edges of each metal voxel enforces zero tangential E. Each gap imposes a field along the positive wire axis proportional to Aᵢ sin(θ + φᵢ). At 0× the source holds that axial field at zero. Waves already in flight continue to propagate. A wire's displayed length is the distance between the first and last voxel centers. Its full metal envelope extends half a cell past each endpoint. Widths snap to 1, 3 or 5 cells. Check the hover readout after changing meshes. Each remesh uses the stored physical dimensions.
+The table counts two four-float fields and an eight-byte material record per cell. At 512³ WebGPU needs 1 GiB storage buffer bindings, 5 GiB of GPU memory and an additional 1 GiB of system memory for the material copy, plus working space. The CPU fallback splits 512³ into four sections that exchange boundary planes at each half-step. It needs about 6 GiB of RAM and may take seconds per step.
 
-Compare relative fields and symmetry across several meshes. The smallest resolved side is 6 mm. A thin round wire requires a finer mesh or a [thin-wire formulation](https://research-repository.griffith.edu.au/server/api/core/bitstreams/b5f430cb-7723-5ef2-92e6-feb648632ba9/content#page=65). The prototype omits finite conductivity, cable effects, source impedance, matching, calibrated gain and a near-to-far-field transform. Use a validated antenna solver and measurements to evaluate a real build.
+[![Yagi antenna on the 512³ mesh with 1.5 mm cells](screenshots/mesh-512.jpg)](screenshots/mesh-512.jpg)
 
-**Implementation** · `core/volume.rs` and `core/volume_wasm.rs` implement the Rust reference solver, materials and drive. `web/volume/` contains the editor, worker, WebGPU dispatch and shaders. `npm run test:feeds3d` checks multiple feeds and compares CPU and WebGPU at 64³. `npm test` includes 3D checks for geometry, axial symmetry, field propagation, passive elements, stability, ray alignment and transparency. `npm run bench:3d` compares both solvers on all three grids and checks the rendered slice and volume with Dawn. The throughput test runs 12 steps per batch with one slice render on the GPU. Use the browser counters to measure interactive volume performance.
+Only the finished RGBA image returns to the editor. Slice uses one pixel per mesh cell. The volume projection uses 384 × 384 pixels on WebGPU and 160 × 160 or 192 × 192 on WASM. Changing the projection resolution leaves the simulation mesh intact.
+
+Rods are square perfect conductors aligned with X, Y or Z. Pinning all twelve electric edges of each metal voxel enforces zero tangential E. Each gap imposes a field along the positive wire axis proportional to Aᵢ sin(θ + φᵢ). At 0× the source holds that axial field at zero. Waves already in flight continue to propagate. A wire's displayed length is the distance between the first and last voxel centers. Its full metal envelope extends half a cell past each endpoint. Widths snap to the nearest odd number of cells. Check the hover readout after changing meshes. Each remesh uses the stored physical dimensions.
+
+Compare relative fields and symmetry across several meshes. The smallest square wire is 1.5 mm across at 512³. Modeling a thin round wire would require a different geometry model or a [thin-wire formulation](https://research-repository.griffith.edu.au/server/api/core/bitstreams/b5f430cb-7723-5ef2-92e6-feb648632ba9/content#page=65). The prototype omits finite conductivity, cable effects, source impedance, matching, calibrated gain and a near-to-far-field transform. Use a validated antenna solver and measurements to evaluate a real build.
+
+**Implementation** · `core/volume.rs` and `core/volume_wasm.rs` implement the Rust reference solver, materials and drive. `web/volume/` contains the editor, worker, WebGPU dispatch and shaders.
+
+- `npm run test:mesh3d` checks fine mesh dimensions, project loading and equality between split and single-domain CPU fields. Add `-- --large` to run four CPU steps and render a slice at both 256³ and 512³. Allow at least 6 GiB of free RAM for the large tests.
+- `npm run test:feeds3d` checks multiple feeds and compares CPU and WebGPU at 64³. `npm test` includes 3D checks for geometry, axial symmetry, field propagation, passive elements, stability, ray alignment and transparency.
+- `npm run bench:3d` compares both solvers on the 64³, 96³ and 128³ grids and checks the rendered slice and volume with Dawn. The throughput test runs 12 steps per batch with one slice render on the GPU. Use the browser counters to measure interactive volume performance.
 
 ## 2D electromagnetic wave sandbox
 

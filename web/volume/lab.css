@@ -203,6 +203,14 @@
 #panel #engine {
   width: 125px;
 }
+#panel #resolution {
+  width: 144px;
+}
+#memory3 {
+  font-size: 11px;
+  color: #ffcf88;
+  line-height: 1.4;
+}
 #panel #lengths {
   margin: 10px 0;
 }

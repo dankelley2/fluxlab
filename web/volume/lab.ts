@@ -8,6 +8,7 @@ import {
   placeFeed,
   clamp,
   mesh,
+  meshSizes,
   names,
   physical,
   pitch,
@@ -29,6 +30,11 @@ const select = (s: string) => $<HTMLSelectElement>('#' + s)
 const text = (s: string, t: string) => ($('#' + s).textContent = t)
 const btn = (s: string) => $<HTMLButtonElement>('#' + s)
 const fmt = (mm: number) => Number(mm.toFixed(2)) + ' mm'
+select('resolution').replaceChildren(
+  ...meshSizes.map((n) => new Option(n + '³ · ' + fmt(pitch(n)), String(n))),
+)
+select('resolution').title =
+  '256³ needs 640 MiB for fields and materials. 512³ needs 5 GiB plus working memory.'
 const cam: Camera = {
   normal: 2,
   layer: 48,
@@ -219,10 +225,13 @@ function controls() {
   const n = project.n,
     d = pitch(n)
   select('resolution').value = String(n)
+  $('#memory3').hidden = n < 256
+  text('memory3', n === 512 ? '5 GiB mesh + working memory · Slow' : '640 MiB mesh · Higher compute load')
   const width = select('width'),
     wi = Math.max(0, width.selectedIndex)
-  width.replaceChildren(...[1, 3, 5].map((x) => new Option(fmt(d * x) + ' · ' + x + ' vx', String(x * d))))
-  width.selectedIndex = wi
+  const choices = Array.from({ length: Math.floor((60 / d + 1) / 2) }, (_, i) => 2 * i + 1)
+  width.replaceChildren(...choices.map((x) => new Option(fmt(d * x) + ' · ' + x + ' vx', String(x * d))))
+  width.selectedIndex = Math.min(wi, choices.length - 1)
   btn('undo').disabled = !undo.length
   btn('redo').disabled = !redo.length
   text('size3', n + '³ · ' + (n ** 3).toLocaleString() + ' cells')
@@ -284,6 +293,7 @@ function apply(next: Design, history = true, center = false) {
   invalidate()
   if (old.n !== next.n) {
     cam.layer = Math.round((cam.layer * next.n) / old.n)
+    forced = false
     restart()
   }
   if (center) {
@@ -374,7 +384,7 @@ input('mhz').oninput = () => {
 select('width').onchange = () => setTool(1)
 select('resolution').onchange = () => {
   if (apply({ ...project, n: +select('resolution').value }))
-    notify('Remeshed from millimeters · widths snap to 1, 3 or 5 cells')
+    notify(`${project.n}³ · ${fmt(pitch(project.n))} per cell · Wire widths snap to odd cell counts`)
 }
 select('engine').onchange = () => {
   forced = false
@@ -424,7 +434,7 @@ input('gain').oninput = () => {
   needsFrame = true
 }
 function zoom(x: number) {
-  cam.zoom = clamp(x, 0.55, 7)
+  cam.zoom = clamp(x, 0.55, Math.max(7, project.n / 24))
   cameraUI()
 }
 btn('minus').onclick = () => zoom(cam.zoom / 1.25)
@@ -637,6 +647,8 @@ btn('help').onclick = () =>
  <p>Try Phased array. Set all four phases to 0°, then step them by 45° across the array. Reduce A and D to 0.50× to compare the field when the outer elements are driven more weakly.</p>
  <h3>Build in depth</h3><p>After drawing, switch planes to continue at the last endpoint. On XZ or YZ, drag vertically for a Z wire. The slider moves the cutting plane. The dashed box marks the useful area inside the damping layer. Scroll to zoom. Right-drag to orbit in any tool.</p>
  <p>Shift-drag to pan and click the zoom percentage to recenter. Hover over a rod in Orbit for its snapped centerline length and width. Erase removes a segment. Changes to the geometry or mesh restart the fields. Saving preserves dimensions in millimeters. Changing the mesh snaps the original dimensions to cells again.</p>
+ <h3>Choose a mesh</h3><p>All meshes span 768 mm. At 256³ each cell is 3 mm. At 512³ it is 1.5 mm. Refining the grid restarts the fields and snaps the stored dimensions to the finer grid. Doubling the side requires eight times as many cells and twice as many steps per simulated nanosecond.</p>
+ <p>Fields and materials need 640 MiB at 256³ or 5 GiB at 512³, plus working memory. WebGPU is preferred. The 512³ CPU fallback needs about 6 GiB of RAM and can take seconds per step. If memory is limited, choose a smaller mesh. You can still save your geometry when computation stops.</p>
  <h3>Explore the wave</h3><p>Slice shows one plane. Volume blends the whole cube from front to back. Choose XY and Face plane to look through every Z layer. Pause and orbit to inspect a single instant. The layer slider still sets the drawing surface. The grid button shows it in the volume.</p>
  <p>Blue and red show opposite signs. Choose Electric or Magnetic RMS for time-averaged strength. Auto shows the magnetic component normal to the drawing plane, or magnetic RMS when the feed points through it. Raise sensitivity to see weaker fields. Lower opacity to see farther into the cube. Transparency is a display setting. The wires stay visible as an overlay.</p>
  <h3>What is simulated?</h3><p>Six-component Yee FDTD in a 768 mm air cube. Δt = 0.5 Δ/c. Metal is perfect and square in cross-section. Widths round to an odd number of cells. Each source imposes an axial field proportional to Aᵢ sin(θ + φᵢ) across its gap, along positive X, Y or Z. The outer eighth of each face uses graded damping that can reflect.</p>
@@ -681,15 +693,19 @@ function restart() {
   worker?.terminate()
   busy = false
   credit = 0
-  unit = 1
+  unit = project.n >= 256 ? 13 : 1
   single = 0
   frames = steps = 0
   then = performance.now()
   invalidate()
   const cpu = forced || select('engine').selectedIndex === 1
   worker = new Worker((globalThis as { fluxWorker?: string }).fluxWorker!)
-  text('backend3', 'Starting…')
+  text('backend3', project.n >= 256 ? `Preparing ${project.n}³…` : 'Starting…')
+  text('elapsed', '0 ns')
+  text('pace', '')
+  const current = worker
   function fail(msg: string) {
+    if (current !== worker) return
     if (!cpu) {
       forced = true
       notify('WebGPU unavailable. Retrying on CPU.')
@@ -698,11 +714,20 @@ function restart() {
       worker.terminate()
       busy = true
       text('backend3', 'Stopped')
-      notify(msg)
+      notify(
+        project.n >= 256
+          ? 'Unable to run this mesh. Choose a smaller size. Your design is still available.'
+          : msg,
+      )
     }
   }
   worker.onerror = (e) => fail(e.message)
   worker.onmessage = ({ data }) => {
+    if (current !== worker) return
+    if (data.status) {
+      text('backend3', data.status)
+      return
+    }
     busy = false
     if (data.error) {
       fail(data.error)
@@ -728,19 +753,21 @@ function restart() {
     frames++
   }
 }
+const formatRate = (rate: number) => (rate > 0 && rate < 1 ? rate.toFixed(2) : Math.round(rate))
 function loop(now: number) {
   const dt = Math.min(60, now - last)
   last = now
   if (playing && project.feeds.length)
     credit = Math.min(12, credit + (dt * Number(select('speed').value)) / 1000)
   else credit = 0
-  if (now - then >= 650) {
+  // A single large CPU step can take longer than the reporting interval.
+  if (now - then >= 650 && (frames > 0 || !busy)) {
     const rate = (steps * 1000) / (now - then)
     text(
       'pace',
-      Math.round((frames * 1000) / (now - then)) +
+      formatRate((frames * 1000) / (now - then)) +
         ' fps · ' +
-        Math.round(rate) +
+        formatRate(rate) +
         ' steps/s · ' +
         ((rate * project.n ** 3) / 1e6).toFixed(1) +
         ' Mcells/s',
@@ -749,7 +776,8 @@ function loop(now: number) {
     then = now
   }
   if (!busy && (needsFrame || single > 0 || credit >= 1)) {
-    const count = single > 0 ? 1 : Math.min(Math.floor(credit), clamp(Math.floor(13 / unit), 1, 12))
+    const maxBatch = project.n === 512 ? 1 : project.n === 256 ? 4 : 12
+    const count = single > 0 ? 1 : Math.min(Math.floor(credit), clamp(Math.floor(13 / unit), 1, maxBatch))
     if (single > 0) single--
     else credit -= count
     const run: Run = {

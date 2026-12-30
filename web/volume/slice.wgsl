@@ -15,6 +15,9 @@ struct Display {
 @group(0) @binding(0) var<uniform> view: Display;
 @group(0) @binding(1) var<storage, read> e: array<vec4f>;
 @group(0) @binding(2) var<storage, read> h: array<vec4f>;
+@group(0) @binding(3) var<storage, read> eHi: array<vec4f>;
+@group(0) @binding(4) var<storage, read> hHi: array<vec4f>;
+override split: u32;
 
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     let xy = array(vec2f(-1,-1), vec2f(3,-1), vec2f(-1,3));
@@ -22,6 +25,10 @@ struct Display {
 }
 
 fn sampleField(i: u32, lane: u32) -> f32 {
+    if (i>=split) {
+        if (view.mode==1 || view.mode>=5) { return hHi[i-split][lane]; }
+        return eHi[i-split][lane];
+    }
     if (view.mode==1 || view.mode>=5) { return h[i][lane]; }
     return e[i][lane];
 }
@@ -72,9 +79,8 @@ fn volume(pixel: vec2f) -> vec4f {
     let indices = vec3u(w+n*(u+n*v), u+n*(w+n*v), u+n*(v+n*w));
     let i = indices[view.normal];
     let mode = view.mode;
-    let f = select(e[i],h[i],mode==1 || mode>=5);
-    var value = sqrt(max(f.w,0.0));
-    if (mode>=2) { value = f[(mode-2)%3]; }
+    var value = sampleField(i,select((mode-2)%3,3u,mode<2));
+    if (mode<2) { value = sqrt(max(value,0.0)); }
     let a = min(1.0,sqrt(abs(value)*view.gain));
     var tint = select(vec3f(0.14,0.83,1),vec3f(1,0.26,0.38),value<0.0);
     if (mode<2) { tint=vec3f(0.05+0.9*a*a*a,0.9,1-0.65*a*a); }

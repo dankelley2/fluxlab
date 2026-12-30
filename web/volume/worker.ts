@@ -1,9 +1,11 @@
-import { GridGPU } from './gpu'
+import { GridGPU, meshLimits } from './gpu'
+import { CpuSections } from './sections'
 import { stamp, tune, type Core3, type Run } from './model'
 
 let w: Core3,
   epoch = -1,
   grid: GridGPU | undefined
+let sections: CpuSections | undefined
 const gpuSide = 384,
   cpuSide = 192
 let texture: GPUTexture,
@@ -22,13 +24,21 @@ async function boot(run: Run) {
   const wasm = base64
     ? Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
     : await (await fetch('./fluxlab.wasm')).arrayBuffer()
-  w = (await WebAssembly.instantiate(wasm)).instance.exports as unknown as Core3
+  const module = await WebAssembly.compile(wasm)
+  const instance = () => new WebAssembly.Instance(module).exports as unknown as Core3
+  w = instance()
   if (!run.cpu && navigator.gpu) {
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
-    if (adapter) {
-      const d = await adapter.requestDevice()
+    const requiredLimits = meshLimits(n)
+    if (
+      adapter &&
+      adapter.limits.maxStorageBufferBindingSize >= requiredLimits.maxStorageBufferBindingSize &&
+      adapter.limits.maxBufferSize >= requiredLimits.maxBufferSize
+    ) {
+      const d = await adapter.requestDevice({ requiredLimits })
       d.lost.then((info) => failure(info.message))
       d.onuncapturederror = (e) => failure(e.error.message)
+      d.pushErrorScope('out-of-memory')
       grid = new GridGPU(d, n)
       const image = (side: number) =>
         d.createTexture({
@@ -39,12 +49,21 @@ async function boot(run: Run) {
       texture = image(n)
       projection = image(gpuSide)
       pixels = d.createBuffer({
-        size: gpuSide * gpuSide * 4,
+        size: Math.max(gpuSide, n) ** 2 * 4,
         usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
       })
+      const error = await d.popErrorScope()
+      if (error) {
+        grid.destroy()
+        d.destroy()
+        throw Error('Insufficient graphics memory for this mesh.')
+      }
     }
   }
-  w.vol_init(n, Number(!grid))
+  if (!grid && n === 512) {
+    send({ status: 'WASM CPU · Preparing 512³…' })
+    sections = new CpuSections([w, instance(), instance(), instance()], n)
+  } else w.vol_init(n, Number(!grid))
 }
 
 // The UI requests one frame at a time. Geometry and coefficients stay resident
@@ -53,11 +72,14 @@ async function update({ run, count, recycle }: { run: Run; count: number; recycl
   if (!w) await boot(run)
   const { slice, n } = run
   if (epoch !== run.epoch) {
-    stamp(w, run.mesh)
-    grid?.reset(w)
+    if (sections) sections.reset(run.mesh)
+    else {
+      stamp(w, run.mesh)
+      await grid?.reset(w)
+    }
     epoch = run.epoch
   }
-  tune(w, run.feeds)
+  if (!sections) tune(w, run.feeds)
   const volume = slice.volume
   const size = volume ? (grid ? gpuSide : count && n < 128 ? 160 : cpuSide) : n
   const len = size * size * 4
@@ -75,7 +97,8 @@ async function update({ run, count, recycle }: { run: Run; count: number; recycl
         rgba.set(data.subarray(row * stride, row * stride + size * 4), row * size * 4)
     pixels.unmap()
   } else {
-    w.vol_step(count, run.mhz / 1000)
+    if (sections) sections.advance(count, run.mhz / 1000, run.feeds, slice.mode)
+    else w.vol_step(count, run.mhz / 1000)
     // Measure CPU stepping separately so a costly projection doesn't force
     // the scheduler to pay that cost again for every individual timestep.
     stepMs = performance.now() - start

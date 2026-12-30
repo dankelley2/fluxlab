@@ -10,6 +10,19 @@ struct Drive {
 @group(0) @binding(1) var<storage, read> mat: array<Cell>;
 @group(0) @binding(2) var<storage, read_write> e: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> h: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> eHi: array<vec4f>;
+@group(0) @binding(5) var<storage, read_write> hHi: array<vec4f>;
+override split: u32;
+
+// Select by the absolute neighbor index so curls span the buffer seam.
+fn electricAt(i:u32) -> vec4f {
+    if (i>=split) {return eHi[i-split];}
+    return e[i];
+}
+fn magneticAt(i:u32) -> vec4f {
+    if (i>=split) {return hHi[i-split];}
+    return h[i];
+}
 
 fn sample(v: vec3f, old: f32) -> vec4f {
     return vec4f(v, old + drive.step.z * (dot(v,v)-old));
@@ -26,12 +39,14 @@ fn magnetic(@builtin(global_invocation_id) p: vec3u) {
     let n = u32(step.x);
     if (any(p == vec3u(0)) || any(p >= vec3u(n-1))) { return; }
     let i = p.x + n*(p.y+n*p.z);
-    let dx = e[i+1].xyz - e[i].xyz;
-    let dy = e[i+n].xyz - e[i].xyz;
-    let dz = e[i+n*n].xyz - e[i].xyz;
+    let here = electricAt(i).xyz;
+    let dx = electricAt(i+1).xyz - here;
+    let dy = electricAt(i+n).xyz - here;
+    let dz = electricAt(i+n*n).xyz - here;
     let curl = vec3f(dy.z-dz.y, dz.x-dx.z, dx.y-dy.x);
-    let v = mat[i].decay * (h[i].xyz - step.w * curl);
-    h[i] = sample(v,h[i].w);
+    let old = magneticAt(i);
+    let v = sample(mat[i].decay * (old.xyz - step.w * curl), old.w);
+    if (i>=split) {hHi[i-split]=v;} else {h[i]=v;}
 }
 
 @compute @workgroup_size(8,4,4)
@@ -40,15 +55,18 @@ fn electric(@builtin(global_invocation_id) p: vec3u) {
     let n = u32(step.x);
     if (any(p == vec3u(0)) || any(p >= vec3u(n-1))) { return; }
     let i = p.x + n*(p.y+n*p.z);
-    let dx = h[i].xyz - h[i-1].xyz;
-    let dy = h[i].xyz - h[i-n].xyz;
-    let dz = h[i].xyz - h[i-n*n].xyz;
+    let here = magneticAt(i).xyz;
+    let dx = here - magneticAt(i-1).xyz;
+    let dy = here - magneticAt(i-n).xyz;
+    let dz = here - magneticAt(i-n*n).xyz;
     let curl = vec3f(dy.z-dz.y, dz.x-dx.z, dx.y-dy.x);
     let m = mat[i].mask;
     let metal = (vec3u(m) & vec3u(1,2,4)) != vec3u(0);
-    var v = mat[i].decay * (e[i].xyz + step.w * curl);
+    let old = electricAt(i);
+    var v = mat[i].decay * (old.xyz + step.w * curl);
     if ((m & 8u) != 0u) { v.x = source(m,6u); }
     if ((m & 16u) != 0u) { v.y = source(m,10u); }
     if ((m & 32u) != 0u) { v.z = source(m,14u); }
-    e[i] = sample(select(v,vec3f(0),metal),e[i].w);
+    let result = sample(select(v,vec3f(0),metal),old.w);
+    if (i>=split) {eHi[i-split]=result;} else {e[i]=result;}
 }
