@@ -1,5 +1,5 @@
 import { GridGPU } from './gpu'
-import { stamp, type Core3, type Run } from './model'
+import { stamp, tune, type Core3, type Run } from './model'
 
 let w: Core3,
   epoch = -1,
@@ -57,6 +57,7 @@ async function update({ run, count, recycle }: { run: Run; count: number; recycl
     grid?.reset(w)
     epoch = run.epoch
   }
+  tune(w, run.feeds)
   const volume = slice.volume
   const size = volume ? (grid ? gpuSide : count && n < 128 ? 160 : cpuSide) : n
   const len = size * size * 4

@@ -25,12 +25,17 @@ pub fn vol_rod(
     w: usize,
     r: usize,
     gap: i32,
+    feed: usize,
 ) -> bool {
-    with(|s| s.rod([x, y, z], [u, v, w], r, usize::try_from(gap).ok()))
+    with(|s| s.rod([x, y, z], [u, v, w], r, usize::try_from(gap).ok(), feed))
 }
 #[no_mangle]
 pub fn vol_shorted() -> bool {
     with(|s| s.shorted())
+}
+#[no_mangle]
+pub fn vol_feed(id: usize, amplitude: f64, degrees: f64) {
+    with(|v| v.tune(id, amplitude, degrees))
 }
 #[no_mangle]
 pub fn vol_step(count: usize, ghz: f64) -> *const f32 {

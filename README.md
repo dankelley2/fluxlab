@@ -22,9 +22,16 @@ Choose **Volume** or [start in Volume on the local server](http://127.0.0.1:4174
 
 1. Choose **Blank**, **XY** and **Face plane**. In **Wire**, enter a centerline length in mm, choose λ/2 or λ/4, or drag freely. Drag along X or Y. The display shows the snapped length.
 2. Switch to **XZ** or **YZ** to draw a Z segment. The new plane passes through the last endpoint. Use the slider or + and − for a different layer. Stay inside the dashed boundary.
-3. Choose **Feed** and click between the ends of one segment. The wire orientation sets Ex, Ey or Ez. The source opens a one-cell gap across the full square cross-section. Placing another feed moves the existing one. Erase removes a segment. Undo and redo restore geometry.
+3. Choose **Feed** and click between the ends of a wire. Each click adds a source with a one-cell gap across the full square cross-section. The wire orientation sets Ex, Ey or Ez. Leave at least one metal cell between gaps on a shared wire. Click a letter to jump to its layer. The arrow next to each feed moves it to the next wire location you click. The × removes it and restores the metal. Erase removes a whole segment and its feeds.
 4. Select **3D** and **Orbit**. Right-drag or Alt-drag rotates from any tool, Shift-drag pans, and scrolling zooms. Click the percentage to recenter. The **Auto** display shows the normal H component, switching to magnetic RMS if the drive points through that plane.
-5. Change frequency without interrupting oscillator phase. Edits to the geometry, mesh or backend restart the simulation. **Save** writes a `fluxlab-3d-1` JSON project with endpoints and widths in mm. The 2D projects use a separate format.
+5. Each of the 16 feeds A–P has an **Amp** slider (0× to 2×) and a **Phase** slider (0° to 360°). Arrow keys adjust by 0.01× or 1°. All feeds share one frequency. Frequency, amplitude and phase edits take effect on the next step without restarting the oscillator. Undo and redo also work on individual slider edits.
+6. Edits to the geometry, mesh or backend restart the simulation. **Save** writes a `fluxlab-3d-2` JSON project with dimensions in mm, feed locations, amplitudes and phases. Original `fluxlab-3d-1` designs open with their single feed at 1× and 0°. The 2D projects use a separate format.
+
+### Try a four-element array
+
+Open [Phased array on the local server](http://127.0.0.1:4174/Fluxlab-3D.html#array) or choose **Phased array** in the preset menu. The four parallel dipoles start at 0°, 45°, 90° and 135°. Try setting the outer two amplitudes to 0.50× while leaving the inner pair at 1×. Reverse the phase order and compare the field in **Magnetic RMS**. Use **Slice** for local measurements.
+
+![Four separately driven dipoles with live amplitude and phase sliders](screenshots/array-3d.jpg)
 
 ### 3D model and limits
 
@@ -40,11 +47,11 @@ Volume casts orthographic rays through the entire field. Each ray samples succes
 
 Memory estimates cover two four-float buffers and an eight-byte material record per cell. GPU operation also keeps a host material copy and small staging buffers. Only the finished RGBA image returns to the editor. The volume projection uses 384 × 384 pixels on WebGPU and 160 × 160 or 192 × 192 on WASM. Changing the projection resolution leaves the simulation mesh intact.
 
-Rods are square perfect conductors aligned with X, Y or Z. Pinning all twelve electric edges of each metal voxel enforces zero tangential E. The hard sinusoidal drive sets the axial edges of one gap. A wire's displayed length is the distance between the first and last voxel centers. Its full metal envelope extends half a cell past each endpoint. Widths snap to 1, 3 or 5 cells. Check the hover readout after changing meshes. Each remesh uses the stored physical dimensions.
+Rods are square perfect conductors aligned with X, Y or Z. Pinning all twelve electric edges of each metal voxel enforces zero tangential E. Each gap imposes a field along the positive wire axis proportional to Aᵢ sin(θ + φᵢ). At 0× the source holds that axial field at zero. Waves already in flight continue to propagate. A wire's displayed length is the distance between the first and last voxel centers. Its full metal envelope extends half a cell past each endpoint. Widths snap to 1, 3 or 5 cells. Check the hover readout after changing meshes. Each remesh uses the stored physical dimensions.
 
 Compare relative fields and symmetry across several meshes. The smallest resolved side is 6 mm. A thin round wire requires a finer mesh or a [thin-wire formulation](https://research-repository.griffith.edu.au/server/api/core/bitstreams/b5f430cb-7723-5ef2-92e6-feb648632ba9/content#page=65). The prototype omits finite conductivity, cable effects, source impedance, matching, calibrated gain and a near-to-far-field transform. Use a validated antenna solver and measurements to evaluate a real build.
 
-**Implementation** · `core/volume.rs` and `core/volume_wasm.rs` implement the Rust reference solver, materials and drive. `web/volume/` contains the editor, worker, WebGPU dispatch and shaders. `npm test` includes 3D checks for geometry, axial symmetry, field propagation, passive elements, stability, ray alignment and transparency. `npm run bench:3d` compares both solvers on all three grids and checks the rendered slice and volume with Dawn. The throughput test runs 12 steps per batch with one slice render on the GPU. Use the browser counters to measure interactive volume performance.
+**Implementation** · `core/volume.rs` and `core/volume_wasm.rs` implement the Rust reference solver, materials and drive. `web/volume/` contains the editor, worker, WebGPU dispatch and shaders. `npm run test:feeds3d` checks multiple feeds and compares CPU and WebGPU at 64³. `npm test` includes 3D checks for geometry, axial symmetry, field propagation, passive elements, stability, ray alignment and transparency. `npm run bench:3d` compares both solvers on all three grids and checks the rendered slice and volume with Dawn. The throughput test runs 12 steps per batch with one slice render on the GPU. Use the browser counters to measure interactive volume performance.
 
 ## 2D electromagnetic wave sandbox
 

@@ -2,6 +2,8 @@ import solver from './yee.wgsl'
 import display from './slice.wgsl'
 import type { Core3, Slice } from './model'
 
+const driveBytes = (4 + 16) * 4 // Step parameters followed by 16 gap samples.
+
 // Each dispatch reads the other field, then writes only its own sample.
 // The dispatch boundary orders the two half-steps. The fields stay on the GPU.
 export class GridGPU {
@@ -38,7 +40,7 @@ export class GridGPU {
         visibility: GPUShaderStage.COMPUTE,
         buffer:
           binding === 0
-            ? { type: 'uniform', hasDynamicOffset: true, minBindingSize: 16 }
+            ? { type: 'uniform', hasDynamicOffset: true, minBindingSize: driveBytes }
             : { type: binding === 1 ? 'read-only-storage' : 'storage' },
       })),
     })
@@ -52,7 +54,7 @@ export class GridGPU {
       layout,
       entries: [this.batch, this.material, this.e, this.h].map((buffer, binding) => ({
         binding,
-        resource: { buffer, size: binding === 0 ? 16 : buffer.size },
+        resource: { buffer, size: binding === 0 ? driveBytes : buffer.size },
       })),
     })
     const vis = device.createShaderModule({ code: display })

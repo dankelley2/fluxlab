@@ -2,6 +2,7 @@
 //! the low corner of a voxel. Each field's fourth lane holds averaged power.
 pub const S: f32 = 0.5;
 pub const BATCH: usize = 12;
+pub const FEEDS: usize = 16;
 pub const SIDE_MM: f64 = 768.0;
 type Field = [f32; 4];
 const IMAGE_SIDE: usize = 192;
@@ -9,7 +10,8 @@ const IMAGE_SIDE: usize = 192;
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Material {
-    // Bits 0..2 pin Ex/Ey/Ez, bits 3..5 drive gap edges.
+    // Bits 0..2 pin Ex/Ey/Ez, bits 3..5 drive gap edges. Bits 6..17
+    // store a four-bit feed index for each axis. No extra voxel storage.
     pub mask: u32,
     pub decay: f32,
 }
@@ -22,6 +24,7 @@ pub struct Volume {
     pub time_ns: f64,
     pub dt_ns: f64,
     phase: f64,
+    sources: [[f64; 2]; FEEDS],
     // One uniform per step at WebGPU dynamic offset alignment.
     pub drive: Vec<[f32; 64]>,
     pub image: Vec<[u8; 4]>,
@@ -60,6 +63,7 @@ impl Volume {
             time_ns: 0.,
             dt_ns: S as f64 * SIDE_MM / (299.792458 * n as f64),
             phase: 0.,
+            sources: [[0.; 2]; FEEDS],
             drive: vec![[0.; 64]; BATCH],
             image: if cpu {
                 vec![[0; 4]; IMAGE_SIDE * IMAGE_SIDE]
@@ -76,6 +80,7 @@ impl Volume {
         self.e.fill([0.; 4]);
         self.h.fill([0.; 4]);
         if geometry {
+            self.sources.fill([0.; 2]);
             for m in &mut self.cells {
                 m.mask = 0;
             }
@@ -90,6 +95,7 @@ impl Volume {
         mut b: [usize; 3],
         radius: usize,
         gap: Option<usize>,
+        feed: usize,
     ) -> bool {
         let n = self.n;
         if radius > 2 || (0..3).filter(|&k| a[k] != b[k]).count() != 1 {
@@ -109,9 +115,10 @@ impl Volume {
             }
         }
         if let Some(g) = gap {
-            if g <= a[axis] || g >= b[axis] {
+            if g <= a[axis] || g >= b[axis] || feed >= FEEDS {
                 return false;
             }
+            self.sources[feed] = [1., 0.];
         }
         let strides = [1, n, n * n];
         for z in a[2]..=b[2] {
@@ -125,7 +132,11 @@ impl Volume {
                         if driven && k != axis {
                             continue;
                         }
-                        let bit = 1 << (k + if driven { 3 } else { 0 });
+                        let bit = if driven {
+                            (1 << (k + 3)) | ((feed as u32) << (6 + 4 * k))
+                        } else {
+                            1 << k
+                        };
                         let u = strides[(k + 1) % 3];
                         let v = strides[(k + 2) % 3];
                         for i in [idx, idx + u, idx + v, idx + u + v] {
@@ -142,6 +153,11 @@ impl Volume {
         self.cells.iter().any(|m| (m.mask & (m.mask >> 3) & 7) != 0)
     }
 
+    pub fn tune(&mut self, id: usize, amplitude: f64, degrees: f64) {
+        assert!(id < FEEDS && (0.0..=2.0).contains(&amplitude) && degrees.is_finite());
+        self.sources[id] = [amplitude, degrees.to_radians()];
+    }
+
     pub fn advance(&mut self, count: usize, ghz: f64) {
         assert!(count <= BATCH && (0.4..=1.8).contains(&ghz));
         let delta = ghz * self.dt_ns;
@@ -149,17 +165,26 @@ impl Volume {
         for k in 0..count {
             self.phase = (self.phase + delta).fract();
             let ramp = (self.time_ns * ghz).min(1.);
-            let value =
-                (ramp * (std::f64::consts::TAU * self.phase).sin() * self.n as f64 / 96.) as f32;
+            // One phase accumulator for all ports. Both backends consume
+            // these exact samples, including when a feed is turned down.
+            let theta = std::f64::consts::TAU * self.phase;
+            let samples: [f32; FEEDS] = self.sources.map(|[amplitude, offset]| {
+                if amplitude == 0. {
+                    0.
+                } else {
+                    (amplitude * ramp * (theta + offset).sin() * self.n as f64 / 96.) as f32
+                }
+            });
             self.time_ns += self.dt_ns;
-            self.drive[k][..4].copy_from_slice(&[self.n as f32, value, alpha, S]);
+            self.drive[k][..4].copy_from_slice(&[self.n as f32, 0., alpha, S]);
+            self.drive[k][4..4 + FEEDS].copy_from_slice(&samples);
             if !self.e.is_empty() {
-                self.step(value, alpha);
+                self.step(&samples, alpha);
             }
         }
     }
 
-    fn step(&mut self, source: f32, alpha: f32) {
+    fn step(&mut self, drive: &[f32; FEEDS], alpha: f32) {
         let (n, e, h, m) = (self.n, &mut self.e, &mut self.h, &self.cells);
         let plane = n * n;
         // The untouched exterior shell is held at zero, behind the sponge.
@@ -191,17 +216,17 @@ impl Volume {
                         if mask & 1 != 0 {
                             u = 0.
                         } else if mask & 8 != 0 {
-                            u = source
+                            u = drive[((mask >> 6) & 15) as usize]
                         }
                         if mask & 2 != 0 {
                             v = 0.
                         } else if mask & 16 != 0 {
-                            v = source
+                            v = drive[((mask >> 10) & 15) as usize]
                         }
                         if mask & 4 != 0 {
                             w = 0.
                         } else if mask & 32 != 0 {
-                            w = source
+                            w = drive[((mask >> 14) & 15) as usize]
                         }
                     }
                     e[i] = [u, v, w, p + alpha * (u * u + v * v + w * w - p)];

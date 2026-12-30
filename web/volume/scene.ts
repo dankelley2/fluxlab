@@ -1,4 +1,5 @@
 import { clamp, planes, pitch, point, type Mesh, type Vec, type VolumeView } from './model'
+import { colors as feedColors, letter } from '../project'
 
 export type XY = [number, number]
 export type Camera = {
@@ -115,12 +116,13 @@ type Frame = {
   volume: boolean
   preview: Vec[] | null
   highlight: number
+  selected: number
 }
 const axes = ['X', 'Y', 'Z'],
   colors = ['#ff9283', '#75ebc3', '#79aeff']
 export function draw(
   canvas: HTMLCanvasElement,
-  { cam, n, parts, slice, volume, preview, highlight }: Frame,
+  { cam, n, parts, slice, volume, preview, highlight, selected }: Frame,
 ) {
   const w = canvas.clientWidth,
     h = canvas.clientHeight,
@@ -204,27 +206,28 @@ export function draw(
     ctx.setLineDash([])
     ctx.restore()
   }
-  // Draw the visible faces of each square rod, split at the active gap.
+  // Draw the visible faces of each square rod, split at every driven gap.
   const blocks: { lo: Vec; hi: Vec; z: number; color: string[] }[] = []
-  let feed: XY | undefined
-  for (const [id, { a, b, axis, r, gap }] of parts.entries()) {
+  const markers: { id: number; at: XY }[] = []
+  for (const [id, { a, b, axis, r, gaps }] of parts.entries()) {
     const color =
       id === highlight
         ? ['#ffbf76', '#df9951', '#bc7239']
         : cam.face && (a[k] > layer || b[k] < layer)
           ? ['#647489', '#586273', '#404d60']
           : ['#f3fbff', '#b4d1e1', '#7494aa']
-    for (const [start, end] of gap < 0
-      ? [[a[axis], b[axis]]]
-      : [
-          [a[axis], gap - 1],
-          [gap + 1, b[axis]],
-        ]) {
+    let start = a[axis]
+    for (let j = 0; j <= gaps.length; j++) {
+      const gap = gaps[j]
+      const end = gap ? gap.cell - 1 : b[axis]
       const lo = point(a, (v, l) => (l === axis ? start : v - r) - 0.5)
       const hi = point(b, (v, l) => (l === axis ? end : v + r) + 0.5)
       blocks.push({ lo, hi, z: (depth(lo) + depth(hi)) / 2, color })
+      if (gap) {
+        markers.push({ id: gap.id, at: screen(point(a, (v, l) => (l === axis ? gap.cell : v))) })
+        start = gap.cell + 1
+      }
     }
-    if (gap >= 0) feed = screen(point(a, (v, l) => (l === axis ? gap : v)))
   }
   for (const { lo, hi, color } of blocks.sort((a, b) => a.z - b.z)) {
     for (const ax of [0, 1, 2]) {
@@ -240,10 +243,17 @@ export function draw(
       line(pts, '#0e2130a6', 0.8, color[ax === k ? 0 : ax === i ? 1 : 2])
     }
   }
-  if (feed) {
+  for (const { id, at } of markers.sort((a, b) => Number(a.id === selected) - Number(b.id === selected))) {
+    if (id === selected && markers.length > 1) {
+      ctx.beginPath()
+      ctx.arc(...at, 13, 0, 2 * Math.PI)
+      ctx.lineWidth = 1.5
+      ctx.strokeStyle = '#fff'
+      ctx.stroke()
+    }
     ctx.beginPath()
-    ctx.arc(...feed, 10, 0, 2 * Math.PI)
-    ctx.fillStyle = '#62edcc'
+    ctx.arc(...at, 10, 0, 2 * Math.PI)
+    ctx.fillStyle = feedColors[id]
     ctx.fill()
     ctx.lineWidth = 2
     ctx.strokeStyle = '#0c2731'
@@ -252,7 +262,7 @@ export function draw(
     ctx.font = 'bold 12px Inter'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText('A', ...feed)
+    ctx.fillText(letter(id), ...at)
   }
   if (preview?.length) {
     const valid = preview.every((v) => v.every((x) => x >= n / 8 && x <= n - n / 8 - 1))

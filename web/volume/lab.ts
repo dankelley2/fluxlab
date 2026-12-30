@@ -1,5 +1,11 @@
 import { $, dialog, icon, modal, setup, slider } from '../ui'
+import { letter } from '../project'
+import { feedList } from './feeds'
 import {
+  decodeProject,
+  eraseWire,
+  maxFeeds,
+  placeFeed,
   clamp,
   mesh,
   names,
@@ -33,8 +39,11 @@ const cam: Camera = {
   grid: true,
   pan: [0, 0],
 }
-let project = preset3(1),
+const initial = location.hash === '#array' ? 5 : 1
+let project = preset3(initial),
   parts = mesh(project),
+  selected = 0,
+  moving: number | undefined,
   tool = 0,
   volume = false,
   alternateGrid = false,
@@ -74,6 +83,7 @@ function render() {
     cam,
     n: project.n,
     parts,
+    selected,
     volume,
     slice: hasImage && select('field').selectedIndex !== 8 ? bitmap : null,
     preview,
@@ -86,6 +96,46 @@ function projectionNow() {
   return projection(project.n, cam, canvas.clientWidth, canvas.clientHeight)
 }
 const wavelength = () => 299792.458 / project.mhz
+function chooseFeed(id: number, reveal = false) {
+  selected = id
+  for (const el of document.querySelectorAll<HTMLElement>('#feedList [data-feed]')) {
+    const active = Number(el.dataset.feed) === id
+    el.classList.toggle('active', active)
+    if (active && reveal) el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+  btn('goFeed').textContent = id >= 0 ? 'At feed ' + letter(id) : 'At feed'
+  dirty = true
+}
+function feedsUI() {
+  const feeds = project.feeds
+  btn('addFeed').disabled = feeds.length >= maxFeeds
+  btn('goFeed').disabled = !feeds.length
+  text(
+    'feedInfo',
+    feeds.length ? `${fmt(pitch(project.n))} gap · Shared frequency` : 'Choose Feed and click a wire',
+  )
+  feedList($('#feedList'), feeds, parts, {
+    select(id) {
+      if (moving !== undefined) setTool(0)
+      chooseFeed(id)
+      centerOnFeed()
+    },
+    remove(id) {
+      apply({ ...project, feeds: project.feeds.filter((f) => f.id !== id) })
+    },
+    move(id) {
+      chooseFeed(id)
+      setTool(2, id)
+    },
+    tune(id, key, value, first) {
+      if (moving !== undefined) setTool(2)
+      if (first) remember()
+      project = { ...project, feeds: project.feeds.map((f) => (f.id === id ? { ...f, [key]: value } : f)) }
+      chooseFeed(id)
+    },
+  })
+  chooseFeed(feeds.some((f) => f.id === selected) ? selected : (feeds[0]?.id ?? -1))
+}
 function freqUI() {
   input('mhz').value = String(project.mhz)
   slider(input('mhz'))
@@ -137,8 +187,9 @@ function setPlane(normal: number, layer: number) {
   btn('higher').disabled = cam.layer === project.n - 1
   viewUI()
 }
-function setTool(which: number) {
+function setTool(which: number, moveId?: number) {
   tool = which
+  moving = moveId
   if (tool === 1 && volume) {
     cam.grid = true
     cameraUI()
@@ -155,7 +206,9 @@ function setTool(which: number) {
     [
       'Drag to orbit · Scroll to zoom · Shift-drag to pan',
       'Drag along a grid axis · Switch planes to build in depth',
-      'Click between wire ends · The gap follows the wire axis',
+      moving === undefined
+        ? 'Click a wire to add a feed · Click a marker to select it'
+        : `Move feed ${letter(moving)} · Click a wire or press Esc to cancel`,
       'Click a wire to remove its entire segment',
     ][which],
   )
@@ -172,18 +225,30 @@ function controls() {
   width.selectedIndex = wi
   btn('undo').disabled = !undo.length
   btn('redo').disabled = !redo.length
-  btn('removeFeed').disabled = btn('goFeed').disabled = !project.feed
   text('size3', n + '³ · ' + (n ** 3).toLocaleString() + ' cells')
-  const feed = parts.find((p) => p.gap !== -1)
-  text('feedText', feed ? 'E' + 'xyz'[feed.axis] + ' · ' + fmt(d) + ' gap' : 'Choose Feed on a wire')
-  text('elapsed', '0 ns')
+  feedsUI()
   freqUI()
   cameraUI()
   playUI()
 }
 function centerOnFeed(normal = cam.normal) {
-  const src = parts.find((p) => p.gap !== -1)
-  setPlane(normal, src ? (src.axis === normal ? src.gap : src.a[normal]) : project.n / 2)
+  const feed = project.feeds.find((f) => f.id === selected) ?? project.feeds[0]
+  const src = feed && parts[feed.wire]
+  setPlane(
+    normal,
+    src
+      ? src.axis === normal
+        ? src.gaps.find((g) => g.id === feed.id)!.cell
+        : src.a[normal]
+      : project.n / 2,
+  )
+}
+function remember() {
+  undo.push(project)
+  if (undo.length > 60) undo.shift()
+  redo.length = 0
+  btn('undo').disabled = false
+  btn('redo').disabled = true
 }
 function apply(next: Design, history = true, center = false) {
   let cooked
@@ -191,18 +256,30 @@ function apply(next: Design, history = true, center = false) {
     cooked = mesh(next)
   } catch (e) {
     notify(e)
-    controls()
+    select('resolution').value = String(project.n)
     return false
   }
   const old = project
-  if (history) {
-    undo.push(old)
-    if (undo.length > 60) undo.shift()
-    redo.length = 0
-  }
+  if (history) remember()
+  if (moving !== undefined) setTool(2)
   project = next
   parts = cooked
+  // Undoing slider edits can reuse the existing fields and oscillator.
+  if (
+    !history &&
+    old.rods === next.rods &&
+    old.n === next.n &&
+    old.feeds.length === next.feeds.length &&
+    old.feeds.every((f, i) => {
+      const other = next.feeds[i]
+      return f.id === other.id && f.wire === other.wire && f.at === other.at
+    })
+  ) {
+    controls()
+    return true
+  }
   epoch++
+  text('elapsed', '0 ns')
   lastJoint = null
   invalidate()
   if (old.n !== next.n) {
@@ -215,7 +292,8 @@ function apply(next: Design, history = true, center = false) {
     cam.yaw = -0.47
     cam.tilt = 0.79
     cam.pan = [0, 0]
-    const src = parts.find((p) => p.gap !== -1)
+    selected = next.feeds[0]?.id ?? -1
+    const src = parts.find((p) => p.gaps.length)
     const normal = src?.axis === 2 ? 1 : next.rods.some((r) => r.a[2] !== r.b[2]) ? 0 : 2
     centerOnFeed(normal)
     setTool(parts.length ? 0 : 1)
@@ -232,7 +310,7 @@ function restore(from: Design[], to: Design[]) {
 const preset = select('preset')
 preset.replaceChildren(...names.map((s, i) => new Option(s, String(i))), new Option('Custom', 'custom'))
 preset.lastElementChild!.setAttribute('disabled', '')
-preset.value = '1'
+preset.value = String(initial)
 preset.onchange = () => {
   const id = +preset.value
   apply(preset3(id, project.n), true, true)
@@ -260,7 +338,7 @@ btn('lower').onclick = () => setPlane(cam.normal, cam.layer - 1)
 btn('higher').onclick = () => setPlane(cam.normal, cam.layer + 1)
 btn('center').onclick = () => setPlane(cam.normal, project.n / 2)
 btn('goFeed').onclick = () => centerOnFeed()
-btn('removeFeed').onclick = () => apply({ ...project, feed: null })
+btn('addFeed').onclick = () => setTool(2)
 input('layer').oninput = () => setPlane(cam.normal, +input('layer').value)
 document.querySelectorAll<HTMLButtonElement>('[data-plane]').forEach(
   (b) =>
@@ -303,8 +381,7 @@ select('engine').onchange = () => {
   restart()
 }
 function autoMode() {
-  const source = parts.find((p) => p.gap >= 0)
-  return source?.axis === cam.normal ? 1 : 5 + cam.normal
+  return project.feeds.some((f) => parts[f.wire].axis === cam.normal) ? 1 : 5 + cam.normal
 }
 function fieldMode() {
   const i = select('field').selectedIndex
@@ -396,6 +473,27 @@ canvas.onpointerdown = (e) => {
   const pan = e.shiftKey || e.button === 1
   const orbit = pan || tool === 0 || e.button !== 0 || e.altKey
   if (!orbit && (tool === 2 || tool === 3)) {
+    if (tool === 2 && moving === undefined) {
+      // Hit the whole screen-space badge, even when a cell is only a few pixels.
+      let closest = 10,
+        marker = -1
+      for (const part of parts)
+        for (const gap of part.gaps) {
+          const p: Vec = [...part.a]
+          p[part.axis] = gap.cell
+          const [x, y] = projection.screen(p)
+          const distance = Math.hypot(mouse[0] - x, mouse[1] - y)
+          if (distance < closest) {
+            closest = distance
+            marker = gap.id
+          }
+        }
+      if (marker >= 0) {
+        chooseFeed(marker, true)
+        centerOnFeed()
+        return
+      }
+    }
     const hit = projection.nearest(mouse, parts)
     if (!hit) {
       notify('Click directly on a wire.')
@@ -403,15 +501,26 @@ canvas.onpointerdown = (e) => {
     }
     const { wire, p } = hit
     if (tool === 2) {
-      const k = parts[wire].axis
-      if (apply({ ...project, feed: { wire, at: physical(p, project.n)[k] } })) centerOnFeed()
+      const part = parts[wire],
+        k = part.axis
+      const existing = part.gaps.find((g) => g.cell === p[k])
+      if (existing && moving === undefined) {
+        chooseFeed(existing.id, true)
+        centerOnFeed()
+        return
+      }
+      try {
+        const next = placeFeed(project, wire, physical(p, project.n)[k], moving)
+        const id = moving ?? next.feeds.at(-1)!.id
+        if (apply(next)) {
+          chooseFeed(id, true)
+          centerOnFeed()
+        }
+      } catch (e) {
+        notify(e)
+      }
     } else {
-      const feed = project.feed
-      apply({
-        ...project,
-        rods: project.rods.filter((_, i) => i !== wire),
-        feed: !feed || feed.wire === wire ? null : { ...feed, wire: feed.wire - Number(feed.wire > wire) },
-      })
+      apply(eraseWire(project, wire))
     }
     return
   }
@@ -512,7 +621,7 @@ input('upload').onchange = async () => {
   if (!file) return
   try {
     if (file.size > 200000) throw Error('This file is too large for a 3D wire project.')
-    const next = JSON.parse(await file.text())
+    const next = decodeProject(await file.text())
     if (apply(next, true, true)) notify('3D project loaded')
   } catch (e) {
     notify(e)
@@ -523,11 +632,14 @@ btn('help').onclick = () =>
     '3D antenna lab',
     `
  <h3>Build a dipole</h3><p>Choose Blank, XY and Face plane. Select Wire, then λ/2. Drag up from about 72 mm below the center at 1 GHz. Choose Feed and click the middle. A single cell opens across the rod and drives the electric field along it. Choose 3D to orbit.</p>
+ <h3>Drive several elements</h3><p>Use Feed to add up to 16 sources. Click another wire or leave at least one metal cell between gaps on the same wire. Click a letter to jump to that feed’s layer. Use the arrow beside a feed and click a wire to move it. The × removes just that source and fills its gap with metal.</p>
+ <p>Each feed shares the frequency above. Amp scales the electric field across that gap from 0× to 2×. Phase shifts its sine wave by 0–360°. Both sliders act on the next simulation step and preserve the running oscillator. The arrow keys give fine control. At 0× the source holds the gap field at zero while waves already in flight continue to travel. Sensitivity and opacity only change the display.</p>
+ <p>Try Phased array. Set all four phases to 0°, then step them by 45° across the array. Reduce A and D to 0.50× to compare the field when the outer elements are driven more weakly.</p>
  <h3>Build in depth</h3><p>After drawing, switch planes to continue at the last endpoint. On XZ or YZ, drag vertically for a Z wire. The slider moves the cutting plane. The dashed box marks the useful area inside the damping layer. Scroll to zoom. Right-drag to orbit in any tool.</p>
  <p>Shift-drag to pan and click the zoom percentage to recenter. Hover over a rod in Orbit for its snapped centerline length and width. Erase removes a segment. Changes to the geometry or mesh restart the fields. Saving preserves dimensions in millimeters. Changing the mesh snaps the original dimensions to cells again.</p>
  <h3>Explore the wave</h3><p>Slice shows one plane. Volume blends the whole cube from front to back. Choose XY and Face plane to look through every Z layer. Pause and orbit to inspect a single instant. The layer slider still sets the drawing surface. The grid button shows it in the volume.</p>
  <p>Blue and red show opposite signs. Choose Electric or Magnetic RMS for time-averaged strength. Auto shows the magnetic component normal to the drawing plane, or magnetic RMS when the feed points through it. Raise sensitivity to see weaker fields. Lower opacity to see farther into the cube. Transparency is a display setting. The wires stay visible as an overlay.</p>
- <h3>What is simulated?</h3><p>Six-component Yee FDTD in a 768 mm air cube. Δt = 0.5 Δ/c. Metal is perfect and square in cross-section. Widths round to an odd number of cells. A single hard source drives a sinusoidal field across the gap. The outer eighth of each face uses graded damping that can reflect.</p>
+ <h3>What is simulated?</h3><p>Six-component Yee FDTD in a 768 mm air cube. Δt = 0.5 Δ/c. Metal is perfect and square in cross-section. Widths round to an odd number of cells. Each source imposes an axial field proportional to Aᵢ sin(θ + φᵢ) across its gap, along positive X, Y or Z. The outer eighth of each face uses graded damping that can reflect.</p>
  <p>RMS combines the three staggered components with exponential averaging over about 1.35 cycles. Signed fields show one component of E or impedance-scaled H. The slice is a local field measurement. Check designs on finer grids. There is no round-wire correction, ohmic loss, cable model, feed impedance, SWR or calibrated gain.</p>`,
   )
 document.addEventListener('keydown', (e) => {
@@ -619,7 +731,8 @@ function restart() {
 function loop(now: number) {
   const dt = Math.min(60, now - last)
   last = now
-  if (playing && project.feed) credit = Math.min(12, credit + (dt * Number(select('speed').value)) / 1000)
+  if (playing && project.feeds.length)
+    credit = Math.min(12, credit + (dt * Number(select('speed').value)) / 1000)
   else credit = 0
   if (now - then >= 650) {
     const rate = (steps * 1000) / (now - then)
@@ -642,6 +755,7 @@ function loop(now: number) {
     const run: Run = {
       n: project.n,
       mhz: project.mhz,
+      feeds: project.feeds,
       mesh: parts,
       slice: view(),
       cpu: forced || select('engine').selectedIndex === 1,
@@ -658,7 +772,7 @@ function loop(now: number) {
 setTool(0)
 centerOnFeed()
 viewUI()
-if (location.hash === '#volume') displayVolume(true)
+if (location.hash === '#volume' || location.hash === '#array') displayVolume(true)
 controls()
 restart()
 requestAnimationFrame(loop)

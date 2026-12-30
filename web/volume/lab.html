@@ -34,10 +34,19 @@
           <label for="mhz">Frequency <output id="freqText"></output></label>
           <input id="mhz" type="range" min="400" max="1800" step="1" />
           <div class="pair"><span>Wavelength</span><span id="lambda"></span></div>
-          <div id="source">
-            <b>A</b><span id="feedText"></span
-            ><button title="Remove feed" data-icon="X" id="removeFeed"></button>
-          </div>
+        </section>
+        <section id="feedPanel">
+          <h2>
+            <span data-icon="Zap"></span>Feeds<button
+              id="addFeed"
+              title="Add feed on a wire"
+              data-icon="Plus"
+            >
+              Add
+            </button>
+          </h2>
+          <div id="feedList"></div>
+          <div class="pair" id="feedInfo"></div>
         </section>
         <section>
           <h2><span data-icon="Grid3x3"></span>Drawing plane</h2>

@@ -16,7 +16,7 @@ const [{ text }] = (
     loader: { '.wgsl': 'text' },
   })
 ).outputFiles
-const { GridGPU, stamp, mesh, preset3, volumeView } = await import(
+const { GridGPU, stamp, mesh, preset3, volumeView, tune } = await import(
   'data:text/javascript;base64,' + Buffer.from(text).toString('base64')
 )
 const provider = create([])
@@ -48,7 +48,7 @@ function error(x, y) {
 }
 // Batch the small reference images into a single final readback. Some
 // Windows Dawn builds fail when interleaving texture and field mappings.
-const sizes = [128, 96, 64],
+const sizes = process.argv.includes('--feeds') ? [64] : [128, 96, 64],
   size = 128
 const angles = [
   [2, 7, 0.79, -0.47],
@@ -81,17 +81,41 @@ for (const n of sizes) {
     format: 'rgba8unorm',
     usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
   })
-  const scene = preset3(n === 64 ? 3 : 1, n)
+  const scene = preset3(n === 64 ? 5 : 1, n)
+  // Drive all axes and all four sample vectors on the smallest grid.
+  if (n === 64) {
+    scene.rods.push(
+      { a: [-72, 144, 0], b: [72, 144, 0], width: 12 },
+      { a: [0, -144, -72], b: [0, -144, 72], width: 12 },
+    )
+    scene.feeds.push(
+      { id: 9, wire: 4, at: 0, amp: 0.25, phase: 30 },
+      { id: 15, wire: 5, at: 0, amp: 1.6, phase: 280 },
+    )
+    scene.feeds[3].id = 5
+  }
   stamp(a, mesh(scene))
   stamp(b, mesh(scene))
+  tune(a, scene.feeds)
+  tune(b, scene.feeds)
   grid.reset(b)
+  const change = [
+    { ...scene.feeds[0], amp: 0, phase: 90 },
+    { ...scene.feeds[1], amp: 0.55, phase: 233 },
+  ]
   const view = { normal: 1, layer: n / 2, mode: 4, gain: 20 }
   let start = performance.now()
-  for (let i = 0; i < 8; i++) a.vol_step(12, 1)
+  for (let i = 0; i < 8; i++) {
+    if (n === 64 && i === 4) tune(a, change)
+    a.vol_step(12, 1)
+  }
   const cpu = 96000 / (performance.now() - start)
   await grid.frame(b, 0, 1, view, texture)
   start = performance.now()
-  for (let i = 0; i < 8; i++) await grid.frame(b, 12, 1, view, texture)
+  for (let i = 0; i < 8; i++) {
+    if (n === 64 && i === 4) tune(b, change)
+    await grid.frame(b, 12, 1, view, texture)
+  }
   const gpu = 96000 / (performance.now() - start)
   let peak = 0
   for (const [index, field] of [

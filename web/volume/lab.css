@@ -104,14 +104,12 @@
   padding: 0 6px;
   height: 26px;
 }
-#layers,
-#source {
+#layers {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-#layers button,
-#source button {
+#layers button {
   height: 28px;
   min-width: 26px;
   padding: 3px;
@@ -119,21 +117,85 @@
 #panel #layers input {
   margin: 0;
 }
-#source {
-  margin-top: 14px;
-  background: var(--bg);
-  border-radius: 9px;
-  padding: 6px 9px;
-  font-size: 12px;
+#panel #feedPanel h2 {
+  margin-bottom: 7px;
 }
-#source b {
+#addFeed {
+  margin-left: auto;
+  height: 25px;
+  padding: 0 6px;
+  color: var(--mint);
+  font-size: 12px;
+  gap: 3px;
+}
+#feedInfo {
+  margin-top: 7px;
+  font-size: 11px;
+}
+#feedList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  max-height: 267px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.feedRow {
+  display: grid;
+  grid-template-columns: 29px minmax(0, 1fr) 22px;
+  background: var(--bg);
+  align-items: center;
+  padding: 4px;
+  gap: 6px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+}
+.feedRow.active {
+  border-color: color-mix(in srgb, var(--color) 46%, transparent);
+}
+.feedRow .feedBadge {
+  flex-direction: column;
+  padding: 0;
+  height: 49px;
+  min-width: 0;
+  gap: 4px;
+  font: 500 11px var(--mono);
+}
+.feedBadge b {
   border-radius: 50%;
-  background: var(--mint);
-  padding: 4px 7px;
+  background: var(--color);
+  width: 22px;
+  line-height: 22px;
+  font-size: 12px;
   color: var(--bg);
 }
-#source span {
-  flex: 1;
+.feedRow > div:last-child button {
+  padding: 0;
+  min-width: 22px;
+  height: 25px;
+  width: 22px;
+}
+.feedRow button svg {
+  width: 14px;
+  height: 14px;
+}
+.lab #panel .feedRow label {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) 5ch;
+  height: 25px;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0;
+}
+.lab #panel .feedRow input[type='range'] {
+  margin: 0;
+  --color: inherit;
+}
+.lab #panel .feedRow output {
+  font-size: 11px;
+  color: var(--color);
+  text-align: right;
 }
 #panel #length,
 #panel #width,
@@ -453,7 +515,6 @@
   .lab #panel .group.io {
     margin-block: 6px;
   }
-  .lab #panel #source,
   .lab #panel #lengths {
     margin-block: 6px 3px;
   }
@@ -469,9 +530,6 @@
   .lab #panel input[type='number'] {
     height: 28px;
     padding-block: 2px;
-  }
-  .lab #panel #source {
-    padding-block: 1px;
   }
   .lab #panel .group button {
     height: 27px;
@@ -502,5 +560,12 @@
   }
   .lab #panel label {
     margin-block: 6px;
+  }
+  #panel #feedPanel {
+    min-width: 258px;
+  }
+  #feedList {
+    max-height: none;
+    overflow: visible;
   }
 }

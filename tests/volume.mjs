@@ -17,10 +17,10 @@ const { mesh, preset3, projection, stamp, xyz, volumeView } = await import(
   'data:text/javascript;base64,' + Buffer.from(text).toString('base64')
 )
 for (const n of [64, 96, 128]) {
-  for (let id = 0; id < 5; id++) {
+  for (let id = 0; id < 6; id++) {
     const p = preset3(id, n)
     assert.deepEqual(mesh(JSON.parse(JSON.stringify(p))), mesh(p))
-    assert.equal(mesh(p).filter((w) => w.gap !== -1).length, id === 4 ? 0 : 1)
+    assert.equal(mesh(p).flatMap((w) => w.gaps).length, id === 4 ? 0 : id === 5 ? 4 : 1)
   }
   for (const face of [true, false])
     for (const normal of [0, 1, 2]) {
