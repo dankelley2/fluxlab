@@ -7,7 +7,8 @@
     "build": "npm run wasm && npm run build:web",
     "build:web": "tsc --noEmit && node build.mjs",
     "dev": "node serve.mjs",
-    "test": "node tests/feed-menu.mjs && node tests/drafting.mjs && node tests/physics.mjs",
+    "test": "node tests/feed-menu.mjs && node tests/drafting.mjs && node tests/physics.mjs && node tests/volume.mjs",
+    "bench:3d": "node tests/volume-gpu.mjs",
     "bench": "node tests/compare.mjs && node tests/compare.mjs --throughput"
   },
   "devDependencies": {

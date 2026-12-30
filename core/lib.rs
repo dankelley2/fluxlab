@@ -3,6 +3,9 @@ pub mod measurement;
 pub mod oscillator;
 pub mod render;
 pub mod solver;
+pub mod volume;
+#[cfg(target_arch = "wasm32")]
+mod volume_wasm;
 use material::Grid;
 use oscillator::*;
 use solver::Solver;

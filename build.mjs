@@ -3,7 +3,7 @@ import { mkdir, copyFile, readFile, writeFile } from 'node:fs/promises'
 await mkdir('dist', { recursive: true })
 await copyFile('node_modules/lucide/LICENSE', 'dist/icons-license.txt')
 await build({
-  entryPoints: ['web/app.ts', 'web/worker.ts'],
+  entryPoints: ['web/app.ts', 'web/worker.ts', 'web/volume/lab.ts', 'web/volume/worker.ts'],
   outdir: 'dist',
   target: 'es2022',
   bundle: true,
@@ -49,3 +49,18 @@ if (!offline.includes(boot) || offline.includes('src="./app.js"')) {
   throw Error('Missing embedded Fluxlab runtime')
 }
 for (const name of ['index.html', 'Fluxlab.html']) await writeFile('dist/' + name, offline)
+
+const worker3 =
+  'globalThis.fluxWasm="' + (await read('fluxlab.wasm', 'base64')) + '";' + (await read('volume/worker.js'))
+const code3 =
+  'globalThis.fluxWorker=URL.createObjectURL(new Blob([' +
+  JSON.stringify(worker3) +
+  '],{type:"text/javascript"}));' +
+  (await read('volume/lab.js'))
+const volumeCss = await readFile('web/volume/lab.css', 'utf8')
+const lab = (await readFile('web/volume/lab.html', 'utf8'))
+  .replaceAll('./mark.svg', 'data:image/svg+xml;base64,' + (await read('mark.svg', 'base64')))
+  .replace('<!-- styles -->', () => '<style>' + css + volumeCss + '</style>')
+  .replace('<!-- runtime -->', () => '<script>' + code3.replaceAll('</script', '<\\/script') + '</script>')
+  .replace('</html>', () => '<!--' + licenses.join('\n').replaceAll('--', '- -') + '-->\n</html>')
+await writeFile('dist/Fluxlab-3D.html', lab)

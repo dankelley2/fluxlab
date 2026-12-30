@@ -162,6 +162,16 @@ header {
 .brand img {
   width: 37px;
 }
+.labLink {
+  font-size: 13px;
+  background: var(--dim);
+  color: var(--mint);
+  padding: 7px 9px;
+  border-radius: 6px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.labLink:hover { text-decoration: underline; }
 i {
   display: inline-block;
   width: 1px;

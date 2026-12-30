@@ -1,0 +1,627 @@
+import { $, dialog, icon, modal, setup, slider } from '../ui'
+import {
+  clamp,
+  mesh,
+  names,
+  physical,
+  pitch,
+  planes,
+  preset3,
+  type Design,
+  type Run,
+  type Slice,
+  type Vec,
+} from './model'
+import { draw, projection, type Camera, type XY } from './scene'
+
+setup()
+const canvas = $<HTMLCanvasElement>('#plot3'),
+  bitmap = document.createElement('canvas')
+const bitmapCtx = bitmap.getContext('2d')!
+const input = (s: string) => $<HTMLInputElement>('#' + s)
+const select = (s: string) => $<HTMLSelectElement>('#' + s)
+const text = (s: string, t: string) => ($('#' + s).textContent = t)
+const btn = (s: string) => $<HTMLButtonElement>('#' + s)
+const fmt = (mm: number) => Number(mm.toFixed(2)) + ' mm'
+const cam: Camera = {
+  normal: 2,
+  layer: 48,
+  yaw: -0.47,
+  tilt: 0.79,
+  zoom: 1.12,
+  face: false,
+  grid: true,
+  pan: [0, 0],
+}
+let project = preset3(1),
+  parts = mesh(project),
+  tool = 0,
+  playing = true,
+  fixedFraction = 0
+let epoch = 0,
+  needsFrame = true,
+  dirty = true,
+  hasImage = false
+let preview: Vec[] | null = null,
+  highlight = -1
+let drag: {
+  pointer: number
+  start: Vec
+  mouse: XY
+  orbit: boolean
+  yaw: number
+  tilt: number
+  pan?: XY
+} | null = null
+const undo: Design[] = [],
+  redo: Design[] = []
+let noteTimer = 0
+function notify(msg: unknown) {
+  const el = $('#notice')
+  el.textContent = msg instanceof Error ? msg.message : String(msg)
+  el.hidden = false
+  clearTimeout(noteTimer)
+  noteTimer = window.setTimeout(() => (el.hidden = true), 3400)
+}
+function invalidate() {
+  hasImage = false
+  dirty = needsFrame = true
+}
+function render() {
+  draw(canvas, {
+    cam,
+    n: project.n,
+    parts,
+    slice: hasImage && select('field').selectedIndex !== 8 ? bitmap : null,
+    preview,
+    highlight,
+  })
+  dirty = false
+}
+new ResizeObserver(() => (dirty = true)).observe(canvas)
+function projectionNow() {
+  return projection(project.n, cam, canvas.clientWidth, canvas.clientHeight)
+}
+const wavelength = () => 299792.458 / project.mhz
+function freqUI() {
+  input('mhz').value = String(project.mhz)
+  slider(input('mhz'))
+  text('freqText', project.mhz + ' MHz')
+  text('lambda', fmt(wavelength()))
+  if (fixedFraction) input('length').value = String(+(wavelength() / fixedFraction).toFixed(2))
+  dimension()
+}
+function dimension() {
+  const d = pitch(project.n),
+    length = +input('length').value
+  text(
+    'snapInfo',
+    length > 0
+      ? 'Snapped length · ' + fmt(d * Math.max(1, Math.round(length / d)))
+      : 'Grid snap · ' + fmt(d) + ' per cell',
+  )
+}
+function playUI() {
+  btn('play').innerHTML = icon(playing ? 'Pause' : 'Play') + (playing ? 'Pause' : 'Play')
+}
+function cameraUI() {
+  btn('space').classList.toggle('selected', !cam.face)
+  btn('face').classList.toggle('selected', cam.face)
+  btn('showGrid').classList.toggle('selected', cam.grid)
+  text('scale3', Math.round(cam.zoom * 100) + '%')
+  dirty = true
+}
+function setPlane(normal: number, layer: number) {
+  cam.normal = normal
+  cam.layer = clamp(layer, 0, project.n - 1)
+  highlight = -1
+  preview = null
+  drag = null
+  const field = input('layer')
+  field.min = '0'
+  field.max = String(project.n - 1)
+  field.value = String(cam.layer)
+  slider(field)
+  text('depth', fmt((cam.layer - project.n / 2) * pitch(project.n)))
+  text('layerAxis', 'XYZ'[normal] + ' layer')
+  document.querySelectorAll<HTMLButtonElement>('[data-plane]').forEach((b) => {
+    const active = Number(b.dataset.plane) === normal
+    b.classList.toggle('selected', active)
+    b.setAttribute('aria-pressed', String(active))
+  })
+  btn('lower').disabled = cam.layer === 0
+  btn('higher').disabled = cam.layer === project.n - 1
+  viewUI()
+}
+function setTool(which: number) {
+  tool = which
+  drag = null
+  preview = null
+  highlight = -1
+  document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b, i) => {
+    b.classList.toggle('selected', which === i)
+    b.setAttribute('aria-pressed', String(which === i))
+  })
+  text(
+    'hint',
+    [
+      'Drag to orbit · Scroll to zoom · Shift-drag to pan',
+      'Drag along a grid axis · Switch planes to build in depth',
+      'Click between wire ends · The gap follows the wire axis',
+      'Click a wire to remove its entire segment',
+    ][which],
+  )
+  canvas.style.cursor = which === 0 ? 'grab' : 'crosshair'
+  dirty = true
+}
+function controls() {
+  const n = project.n,
+    d = pitch(n)
+  select('resolution').value = String(n)
+  const width = select('width'),
+    wi = Math.max(0, width.selectedIndex)
+  width.replaceChildren(...[1, 3, 5].map((x) => new Option(fmt(d * x) + ' · ' + x + ' vx', String(x * d))))
+  width.selectedIndex = wi
+  btn('undo').disabled = !undo.length
+  btn('redo').disabled = !redo.length
+  btn('removeFeed').disabled = btn('goFeed').disabled = !project.feed
+  text('size3', n + '³ · ' + (n ** 3).toLocaleString() + ' cells')
+  const feed = parts.find((p) => p.gap !== -1)
+  text('feedText', feed ? 'E' + 'xyz'[feed.axis] + ' · ' + fmt(d) + ' gap' : 'Choose Feed on a wire')
+  text('elapsed', '0 ns')
+  freqUI()
+  cameraUI()
+  playUI()
+}
+function centerOnFeed(normal = cam.normal) {
+  const src = parts.find((p) => p.gap !== -1)
+  setPlane(normal, src ? (src.axis === normal ? src.gap : src.a[normal]) : project.n / 2)
+}
+function apply(next: Design, history = true, center = false) {
+  let cooked
+  try {
+    cooked = mesh(next)
+  } catch (e) {
+    notify(e)
+    controls()
+    return false
+  }
+  const old = project
+  if (history) {
+    undo.push(old)
+    if (undo.length > 60) undo.shift()
+    redo.length = 0
+  }
+  project = next
+  parts = cooked
+  epoch++
+  lastJoint = null
+  invalidate()
+  if (old.n !== next.n) {
+    cam.layer = Math.round((cam.layer * next.n) / old.n)
+    restart()
+  }
+  if (center) {
+    cam.zoom = 1.12
+    cam.face = false
+    cam.yaw = -0.47
+    cam.tilt = 0.79
+    cam.pan = [0, 0]
+    const src = parts.find((p) => p.gap !== -1)
+    const normal = src?.axis === 2 ? 1 : next.rods.some((r) => r.a[2] !== r.b[2]) ? 0 : 2
+    centerOnFeed(normal)
+    setTool(parts.length ? 0 : 1)
+  } else setPlane(cam.normal, cam.layer)
+  select('preset').value = 'custom'
+  controls()
+  return true
+}
+function restore(from: Design[], to: Design[]) {
+  if (!from.length) return
+  to.push(project)
+  apply(from.pop()!, false)
+}
+const preset = select('preset')
+preset.replaceChildren(...names.map((s, i) => new Option(s, String(i))), new Option('Custom', 'custom'))
+preset.lastElementChild!.setAttribute('disabled', '')
+preset.value = '1'
+preset.onchange = () => {
+  const id = +preset.value
+  apply(preset3(id, project.n), true, true)
+  preset.value = String(id)
+  playing = true
+  playUI()
+}
+btn('undo').onclick = () => restore(undo, redo)
+btn('redo').onclick = () => restore(redo, undo)
+btn('reset').onclick = () => {
+  epoch++
+  invalidate()
+  notify('Fields cleared · geometry preserved')
+}
+btn('play').onclick = () => {
+  playing = !playing
+  playUI()
+}
+btn('step').onclick = () => {
+  playing = false
+  single++
+  playUI()
+}
+btn('lower').onclick = () => setPlane(cam.normal, cam.layer - 1)
+btn('higher').onclick = () => setPlane(cam.normal, cam.layer + 1)
+btn('center').onclick = () => setPlane(cam.normal, project.n / 2)
+btn('goFeed').onclick = () => centerOnFeed()
+btn('removeFeed').onclick = () => apply({ ...project, feed: null })
+input('layer').oninput = () => setPlane(cam.normal, +input('layer').value)
+document.querySelectorAll<HTMLButtonElement>('[data-plane]').forEach(
+  (b) =>
+    (b.onclick = () => {
+      const axis = +b.dataset.plane!
+      const p = preview?.at(-1)
+      if (p) setPlane(axis, p[axis])
+      else if (lastJoint) setPlane(axis, lastJoint[axis])
+      else centerOnFeed(axis)
+    }),
+)
+document
+  .querySelectorAll<HTMLButtonElement>('[data-tool]')
+  .forEach((b, i) => (b.onclick = () => setTool(i)))
+document.querySelectorAll<HTMLButtonElement>('#lengths button').forEach(
+  (b, i) =>
+    (b.onclick = () => {
+      fixedFraction = [0, 4, 2][i]
+      input('length').value = ''
+      freqUI()
+      setTool(1)
+    }),
+)
+input('length').oninput = () => {
+  fixedFraction = 0
+  dimension()
+  setTool(1)
+}
+input('mhz').oninput = () => {
+  project = { ...project, mhz: +input('mhz').value }
+  freqUI()
+}
+select('width').onchange = () => setTool(1)
+select('resolution').onchange = () => {
+  if (apply({ ...project, n: +select('resolution').value }))
+    notify('Remeshed from millimeters · widths snap to 1, 3 or 5 cells')
+}
+select('engine').onchange = () => {
+  forced = false
+  restart()
+}
+function autoMode() {
+  const source = parts.find((p) => p.gap >= 0)
+  return source?.axis === cam.normal ? 1 : 5 + cam.normal
+}
+function fieldMode() {
+  const i = select('field').selectedIndex
+  return i === 9 ? autoMode() : i
+}
+function viewUI() {
+  const mode = fieldMode()
+  const field = select('field')
+  field.options[9].text = 'Auto · ' + (autoMode() === 1 ? 'H RMS' : field.options[autoMode()].text)
+  $('#ramp').classList.toggle('rms', mode < 2)
+  $('#ramp').hidden = $('#sensitivity').hidden = mode === 8
+  slider(input('gain'))
+  invalidate()
+}
+select('field').onchange = viewUI
+input('gain').oninput = () => {
+  slider(input('gain'))
+  needsFrame = true
+}
+function zoom(x: number) {
+  cam.zoom = clamp(x, 0.55, 7)
+  cameraUI()
+}
+btn('minus').onclick = () => zoom(cam.zoom / 1.25)
+btn('plus').onclick = () => zoom(cam.zoom * 1.25)
+btn('scale3').onclick = () => {
+  cam.pan = [0, 0]
+  zoom(1)
+}
+btn('face').onclick = () => {
+  cam.face = true
+  cameraUI()
+}
+btn('space').onclick = () => {
+  cam.face = false
+  cameraUI()
+}
+btn('showGrid').onclick = () => {
+  cam.grid = !cam.grid
+  cameraUI()
+}
+canvas.onwheel = (e) => {
+  e.preventDefault()
+  zoom(cam.zoom * Math.exp(-e.deltaY * 0.0012))
+}
+canvas.oncontextmenu = (e) => e.preventDefault()
+let lastJoint: Vec | null = null
+const pos = (e: PointerEvent): XY => [e.offsetX, e.offsetY]
+function target(start: Vec, mouse: Vec) {
+  const [i, j] = planes[cam.normal]
+  const ax = Math.abs(mouse[i] - start[i]) >= Math.abs(mouse[j] - start[j]) ? i : j
+  const len = +input('length').value
+  const end: Vec = [...start]
+  const delta = mouse[ax] - start[ax]
+  end[ax] += len > 0 ? Math.sign(delta) * Math.max(1, Math.round(len / pitch(project.n))) : delta
+  return end
+}
+function coords(p: Vec) {
+  const mm = physical(p, project.n)
+  text('coords3', mm.map((x, k) => 'XYZ'[k] + ' ' + x).join(' · ') + ' mm')
+}
+canvas.onpointerdown = (e) => {
+  if (drag) return
+  const projection = projectionNow(),
+    mouse = pos(e),
+    start = projection.pick(mouse)
+  const pan = e.shiftKey || e.button === 1
+  const orbit = pan || tool === 0 || e.button !== 0 || e.altKey
+  if (!orbit && (tool === 2 || tool === 3)) {
+    const hit = projection.nearest(mouse, parts)
+    if (!hit) {
+      notify('Click directly on a wire.')
+      return
+    }
+    const { wire, p } = hit
+    if (tool === 2) {
+      const k = parts[wire].axis
+      if (apply({ ...project, feed: { wire, at: physical(p, project.n)[k] } })) centerOnFeed()
+    } else {
+      const feed = project.feed
+      apply({
+        ...project,
+        rods: project.rods.filter((_, i) => i !== wire),
+        feed: !feed || feed.wire === wire ? null : { ...feed, wire: feed.wire - Number(feed.wire > wire) },
+      })
+    }
+    return
+  }
+  canvas.setPointerCapture(e.pointerId)
+  drag = {
+    pointer: e.pointerId,
+    start,
+    mouse,
+    orbit,
+    yaw: cam.yaw,
+    tilt: cam.tilt,
+    pan: pan ? [...cam.pan] : undefined,
+  }
+  if (orbit) canvas.style.cursor = 'grabbing'
+  else {
+    preview = [start]
+    coords(start)
+    dirty = true
+  }
+}
+canvas.onpointermove = (e) => {
+  if (drag && e.pointerId !== drag.pointer) return
+  const mouse = pos(e)
+  if (drag?.pan) {
+    cam.pan = [drag.pan[0] + mouse[0] - drag.mouse[0], drag.pan[1] + mouse[1] - drag.mouse[1]]
+    dirty = true
+    return
+  }
+  if (drag?.orbit) {
+    if (cam.face) {
+      cam.face = false
+      drag.yaw = 0
+      drag.tilt = 1.54
+    }
+    cam.yaw = drag.yaw + (mouse[0] - drag.mouse[0]) * 0.008
+    cam.tilt = clamp(drag.tilt + (mouse[1] - drag.mouse[1]) * 0.007, 0.14, 1.55)
+    cameraUI()
+    return
+  }
+  const projection = projectionNow()
+  const p = projection.pick(mouse)
+  const hit = projection.nearest(mouse, parts)
+  highlight = tool === 2 || tool === 3 ? (hit?.wire ?? -1) : -1
+  if (tool === 1) {
+    preview = drag ? [drag.start, target(drag.start, p)] : [p]
+    coords(preview.at(-1)!)
+  } else if (hit) {
+    const s = parts[hit.wire]
+    text(
+      'coords3',
+      'XYZ'[s.axis] +
+        ' · ' +
+        fmt((s.b[s.axis] - s.a[s.axis]) * pitch(project.n)) +
+        ' × ' +
+        fmt((2 * s.r + 1) * pitch(project.n)),
+    )
+  } else coords(p)
+  dirty = true
+}
+function release() {
+  drag = null
+  preview = null
+  highlight = -1
+  dirty = true
+  canvas.style.cursor = tool === 0 ? 'grab' : 'crosshair'
+}
+canvas.onpointercancel = release
+canvas.onlostpointercapture = release
+canvas.onpointerleave = () => {
+  if (!drag) {
+    release()
+    text('coords3', '')
+  }
+}
+canvas.onpointerup = (e) => {
+  if (!drag || drag.pointer !== e.pointerId) return
+  if (!drag.orbit) {
+    const a = drag.start,
+      b = target(a, projectionNow().pick(pos(e)))
+    if (a.some((v, k) => v !== b[k])) {
+      const rod = { a: physical(a, project.n), b: physical(b, project.n), width: +select('width').value }
+      if (apply({ ...project, rods: [...project.rods, rod] })) lastJoint = b
+    } else notify('Drag from the start to the end of the wire.')
+  }
+  release()
+}
+btn('save').onclick = () => {
+  const a = document.createElement('a')
+  a.download = 'Fluxlab-3D.json'
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }))
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000)
+}
+btn('open').onclick = () => input('upload').click()
+input('upload').onchange = async () => {
+  const file = input('upload').files?.[0]
+  input('upload').value = ''
+  if (!file) return
+  try {
+    if (file.size > 200000) throw Error('This file is too large for a 3D wire project.')
+    const next = JSON.parse(await file.text())
+    if (apply(next, true, true)) notify('3D project loaded')
+  } catch (e) {
+    notify(e)
+  }
+}
+btn('help').onclick = () =>
+  dialog(
+    '3D antenna lab',
+    `
+ <h3>Build a dipole</h3><p>Choose Blank, XY and Face plane. Select Wire, then λ/2. Drag up from about 72 mm below the center at 1 GHz. Choose Feed and click the middle. A single cell opens across the rod and drives the electric field along it. Choose 3D to orbit.</p>
+ <h3>Build in depth</h3><p>After drawing, switch planes to continue at the last endpoint. On XZ or YZ, drag vertically for a Z wire. The slider moves the cutting plane. The dashed box marks the useful area inside the damping layer. Scroll to zoom. Right-drag to orbit in any tool.</p>
+ <p>Shift-drag to pan and click the zoom percentage to recenter. Hover over a rod in Orbit for its snapped centerline length and width. Erase removes a segment. Changes to the geometry or mesh restart the fields. Saving preserves dimensions in millimeters. Changing the mesh snaps the original dimensions to cells again.</p>
+ <p>Auto shows the magnetic component normal to the slice. When the feed points through that plane, Auto switches to magnetic RMS. The selector also lets you inspect any individual field component.</p>
+ <h3>What is simulated?</h3><p>Six-component Yee FDTD in a 768 mm air cube. Δt = 0.5 Δ/c. Metal is perfect and square in cross-section. Widths round to an odd number of cells. A single hard source drives a sinusoidal field across the gap. The outer eighth of each face uses graded damping that can reflect.</p>
+ <p>RMS combines the three staggered components with exponential averaging over about 1.35 cycles. Signed fields show one component of E or impedance-scaled H. The slice is a local field measurement. Check designs on finer grids. There is no round-wire correction, ohmic loss, cable model, feed impedance, SWR or calibrated gain.</p>`,
+  )
+document.addEventListener('keydown', (e) => {
+  if (modal.open || (e.target as Element).matches('input,select')) return
+  const k = e.key.toLowerCase()
+  if ((e.ctrlKey || e.metaKey) && k === 'z') {
+    e.preventDefault()
+    btn(e.shiftKey ? 'redo' : 'undo').click()
+    return
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return
+  if (k === ' ' || k === '.' || k === 'r' || k === '?') {
+    e.preventDefault()
+    if (!e.repeat) btn(k === ' ' ? 'play' : k === '.' ? 'step' : k === 'r' ? 'reset' : 'help').click()
+  }
+  if (k === 'escape') setTool(0)
+})
+
+// Backpressure keeps at most one worker request and one returned plane alive.
+let worker: Worker,
+  forced = false,
+  busy = false,
+  single = 0,
+  credit = 0,
+  unit = 1,
+  last = 0,
+  then = 0,
+  frames = 0,
+  steps = 0
+let recycle: ArrayBuffer | undefined
+const view = (): Slice => ({
+  normal: cam.normal,
+  layer: cam.layer,
+  mode: Math.min(7, fieldMode()),
+  gain: +input('gain').value,
+})
+function restart() {
+  worker?.terminate()
+  busy = false
+  credit = 0
+  unit = 1
+  single = 0
+  frames = steps = 0
+  then = performance.now()
+  invalidate()
+  const cpu = forced || select('engine').selectedIndex === 1
+  worker = new Worker((globalThis as { fluxWorker?: string }).fluxWorker!)
+  text('backend3', 'Starting…')
+  function fail(msg: string) {
+    if (!cpu) {
+      forced = true
+      notify('WebGPU unavailable. Retrying on CPU.')
+      restart()
+    } else {
+      worker.terminate()
+      busy = true
+      text('backend3', 'Stopped')
+      notify(msg)
+    }
+  }
+  worker.onerror = (e) => fail(e.message)
+  worker.onmessage = ({ data }) => {
+    busy = false
+    if (data.error) {
+      fail(data.error)
+      return
+    }
+    recycle = data.rgba.buffer
+    if (data.epoch !== epoch) return
+    if (data.count) unit = 0.8 * unit + 0.2 * Math.max(0.1, data.ms / data.count)
+    text('backend3', data.backend)
+    text('elapsed', data.time.toFixed(2) + ' ns')
+    const s = view()
+    if (s.mode === data.slice.mode && s.normal === data.slice.normal && s.layer === data.slice.layer) {
+      if (bitmap.width !== project.n) bitmap.width = bitmap.height = project.n
+      bitmapCtx.putImageData(new ImageData(data.rgba, project.n, project.n), 0, 0)
+      hasImage = true
+      dirty = true
+    }
+    steps += data.count
+    frames++
+  }
+}
+function loop(now: number) {
+  const dt = Math.min(60, now - last)
+  last = now
+  if (playing && project.feed) credit = Math.min(12, credit + (dt * Number(select('speed').value)) / 1000)
+  else credit = 0
+  if (now - then >= 650) {
+    const rate = (steps * 1000) / (now - then)
+    text(
+      'pace',
+      Math.round((frames * 1000) / (now - then)) +
+        ' fps · ' +
+        Math.round(rate) +
+        ' steps/s · ' +
+        ((rate * project.n ** 3) / 1e6).toFixed(1) +
+        ' Mcells/s',
+    )
+    frames = steps = 0
+    then = now
+  }
+  if (!busy && (needsFrame || single > 0 || credit >= 1)) {
+    const count = single > 0 ? 1 : Math.min(Math.floor(credit), clamp(Math.floor(13 / unit), 1, 12))
+    if (single > 0) single--
+    else credit -= count
+    const run: Run = {
+      n: project.n,
+      mhz: project.mhz,
+      mesh: parts,
+      slice: view(),
+      cpu: forced || select('engine').selectedIndex === 1,
+      epoch,
+    }
+    worker.postMessage({ run, count, recycle }, recycle ? [recycle] : [])
+    busy = true
+    needsFrame = false
+    recycle = undefined
+  }
+  if (dirty) render()
+  requestAnimationFrame(loop)
+}
+setTool(0)
+centerOnFeed()
+viewUI()
+controls()
+restart()
+requestAnimationFrame(loop)

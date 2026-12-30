@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Fluxlab · 3D Antenna Lab</title>
+    <link rel="icon" href="./mark.svg" />
+    <!-- styles -->
+  </head>
+  <body class="lab">
+    <header>
+      <div class="brand"><img src="./mark.svg" alt="" />Fluxlab <span>3D Lab</span></div>
+      <i></i>
+      <select id="preset" aria-label="Example antenna"></select>
+      <button id="undo" title="Undo (Ctrl Z)" data-icon="Undo2" disabled></button>
+      <button id="redo" title="Redo (Ctrl Shift Z)" data-icon="Redo2" disabled></button>
+      <div class="spacer"></div>
+      <button id="reset" title="Clear fields (R)" data-icon="RotateCcw"><span>Reset</span></button>
+      <button id="play" class="primary"></button>
+      <button id="step" title="Pause and step once (.)" data-icon="StepForward"></button>
+      <select id="speed" aria-label="Speed">
+        <option value="30">¼×</option>
+        <option value="120" selected>1×</option>
+        <option value="480">4×</option>
+        <option value="1200">10×</option>
+      </select>
+      <button id="help" title="3D guide and assumptions" data-icon="CircleHelp"></button>
+      <a href="./index.html" target="_blank" rel="noopener" class="labLink">2D Lab</a>
+    </header>
+    <div id="labBody">
+      <div id="panel">
+        <section>
+          <h2><span data-icon="Activity"></span>Signal</h2>
+          <label for="mhz">Frequency <output id="freqText"></output></label>
+          <input id="mhz" type="range" min="400" max="1800" step="1" />
+          <div class="pair"><span>Wavelength</span><span id="lambda"></span></div>
+          <div id="source">
+            <b>A</b><span id="feedText"></span
+            ><button title="Remove feed" data-icon="X" id="removeFeed"></button>
+          </div>
+        </section>
+        <section>
+          <h2><span data-icon="Grid3x3"></span>Drawing plane</h2>
+          <div class="group" id="planes">
+            <button data-plane="2">XY</button><button data-plane="1">XZ</button
+            ><button data-plane="0">YZ</button>
+          </div>
+          <label for="layer"><span id="layerAxis"></span><output id="depth"></output></label>
+          <div id="layers">
+            <button id="lower" title="Previous layer" data-icon="Minus"></button>
+            <input type="range" id="layer" step="1" />
+            <button id="higher" title="Next layer" data-icon="Plus"></button>
+          </div>
+          <div class="pair">
+            <button id="center">Center plane</button><button id="goFeed">At feed</button>
+          </div>
+        </section>
+        <section id="rodPanel">
+          <h2><span data-icon="Ruler"></span>Square wire</h2>
+          <label>Width<select id="width"></select></label>
+          <label
+            >Length (mm)<input id="length" type="number" min="0" max="768" placeholder="Drag" step="any"
+          /></label>
+          <div class="group" id="lengths">
+            <button>Free</button><button>λ/4</button><button>λ/2</button>
+          </div>
+          <div class="pair" id="snapInfo"></div>
+        </section>
+        <section>
+          <h2><span data-icon="Settings2"></span>Domain</h2>
+          <label
+            >Mesh<select id="resolution">
+              <option value="64">64³ · 12 mm</option>
+              <option value="96">96³ · 8 mm</option>
+              <option value="128">128³ · 6 mm</option>
+            </select></label
+          >
+          <label
+            >Compute<select id="engine">
+              <option>Auto</option>
+              <option>WASM CPU</option>
+            </select></label
+          >
+          <div class="pair"><span>Cube edge</span><span>768 mm</span></div>
+        </section>
+        <div class="group io">
+          <button id="open" data-icon="FolderOpen">Open</button
+          ><button id="save" data-icon="Download">Save</button>
+        </div>
+        <input type="file" accept=".json,application/json" hidden id="upload" />
+      </div>
+      <div id="stage">
+        <div id="camera">
+          <canvas id="plot3" aria-label="Interactive 3D wire layout and field slice"></canvas>
+          <div id="corner" class="glass">
+            <button id="space">3D</button
+            ><button id="face" title="Look straight at the active plane">Face plane</button>
+          </div>
+          <div id="lens" class="glass">
+            <button id="showGrid" data-icon="Grid3x3" title="Toggle grid"></button>
+            <button id="minus" data-icon="Minus" title="Zoom out"></button>
+            <button id="scale3" title="Fit design">100%</button>
+            <button id="plus" data-icon="Plus" title="Zoom in"></button>
+          </div>
+          <div id="notice" role="status" hidden></div>
+          <div id="toolbox">
+            <div id="dock3" class="glass">
+              <button data-tool="0" data-icon="Orbit">Orbit</button>
+              <button data-tool="1" data-icon="Slash">Wire</button>
+              <button data-tool="2" data-icon="Zap">Feed</button>
+              <button data-tool="3" data-icon="Eraser">Erase</button>
+            </div>
+            <div id="hint"></div>
+          </div>
+        </div>
+        <div id="views">
+          <select id="field" aria-label="Field component">
+            <option>Electric RMS</option>
+            <option>Magnetic RMS</option>
+            <option>Ex</option>
+            <option>Ey</option>
+            <option>Ez</option>
+            <option>Hx</option>
+            <option>Hy</option>
+            <option>Hz</option>
+            <option>Geometry only</option>
+            <option selected>Auto · Hz</option>
+          </select>
+          <div id="ramp"></div>
+          <label id="sensitivity"
+            >Sensitivity<input type="range" aria-label="Sensitivity" id="gain" min="1" max="100" value="24"
+          /></label>
+          <div class="spacer"></div>
+          <div id="coords3"></div>
+        </div>
+      </div>
+    </div>
+    <div id="metrics">
+      <b id="backend3">Starting…</b><span id="size3"></span><span id="pace"></span>
+      <div class="spacer"></div>
+      <span id="warning">Experimental · PEC in air</span><span id="elapsed"></span>
+    </div>
+    <div id="menu" hidden></div>
+    <dialog id="modal"></dialog>
+    <!-- runtime -->
+  </body>
+</html>

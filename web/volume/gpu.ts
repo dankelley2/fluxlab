@@ -1,0 +1,116 @@
+import solver from './yee.wgsl'
+import display from './slice.wgsl'
+import type { Core3, Slice } from './model'
+
+// Each dispatch reads the other field, then writes only its own sample.
+// The dispatch boundary orders the two half-steps. Only the slice is presented.
+export class GridGPU {
+  private material: GPUBuffer
+  readonly e: GPUBuffer
+  readonly h: GPUBuffer
+  private batch: GPUBuffer
+  private view: GPUBuffer
+  private magnetic: GPUComputePipeline
+  private electric: GPUComputePipeline
+  private pipeline: GPURenderPipeline
+  private fields: GPUBindGroup
+  private screen: GPUBindGroup
+  private params = new Uint32Array(8)
+  private floats = new Float32Array(this.params.buffer)
+  constructor(
+    private device: GPUDevice,
+    private n: number,
+    format: GPUTextureFormat = 'rgba8unorm',
+  ) {
+    const alloc = (size: number, usage = GPUBufferUsage.STORAGE) =>
+      device.createBuffer({
+        size,
+        usage: usage | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
+      })
+    this.material = alloc(n ** 3 * 8)
+    this.e = alloc(n ** 3 * 16)
+    this.h = alloc(n ** 3 * 16)
+    this.batch = alloc(12 * 256, GPUBufferUsage.UNIFORM)
+    this.view = alloc(32, GPUBufferUsage.UNIFORM)
+    const layout = device.createBindGroupLayout({
+      entries: [0, 1, 2, 3].map((binding) => ({
+        binding,
+        visibility: GPUShaderStage.COMPUTE,
+        buffer:
+          binding === 0
+            ? { type: 'uniform', hasDynamicOffset: true, minBindingSize: 16 }
+            : { type: binding === 1 ? 'read-only-storage' : 'storage' },
+      })),
+    })
+    const code = device.createShaderModule({ code: solver })
+    const computeLayout = device.createPipelineLayout({ bindGroupLayouts: [layout] })
+    const pass = (entryPoint: string) =>
+      device.createComputePipeline({ layout: computeLayout, compute: { module: code, entryPoint } })
+    this.magnetic = pass('magnetic')
+    this.electric = pass('electric')
+    this.fields = device.createBindGroup({
+      layout,
+      entries: [this.batch, this.material, this.e, this.h].map((buffer, binding) => ({
+        binding,
+        resource: { buffer, size: binding === 0 ? 16 : buffer.size },
+      })),
+    })
+    const vis = device.createShaderModule({ code: display })
+    this.pipeline = device.createRenderPipeline({
+      layout: 'auto',
+      vertex: { module: vis, entryPoint: 'vertex' },
+      fragment: { module: vis, entryPoint: 'slice', targets: [{ format }] },
+    })
+    this.screen = device.createBindGroup({
+      layout: this.pipeline.getBindGroupLayout(0),
+      entries: [this.view, this.e, this.h].map((buffer, binding) => ({ binding, resource: { buffer } })),
+    })
+  }
+  reset(w: Core3) {
+    const d = this.device,
+      enc = d.createCommandEncoder()
+    d.queue.writeBuffer(this.material, 0, w.memory.buffer, w.vol_buffer(0), this.material.size)
+    enc.clearBuffer(this.e)
+    enc.clearBuffer(this.h)
+    d.queue.submit([enc.finish()])
+  }
+  async frame(w: Core3, count: number, freq: number, slice: Slice, target: GPUTexture, pixels?: GPUBuffer) {
+    const d = this.device,
+      enc = d.createCommandEncoder(),
+      n = this.n
+    if (count) {
+      const ptr = w.vol_step(count, freq)
+      d.queue.writeBuffer(this.batch, 0, w.memory.buffer, ptr, count * 256)
+      const pass = enc.beginComputePass()
+      for (let i = 0; i < count; i++) {
+        pass.setBindGroup(0, this.fields, [i * 256])
+        pass.setPipeline(this.magnetic)
+        pass.dispatchWorkgroups(n / 8, n / 4, n / 4)
+        pass.setPipeline(this.electric)
+        pass.dispatchWorkgroups(n / 8, n / 4, n / 4)
+      }
+      pass.end()
+    }
+    this.params.set([n, slice.normal, slice.layer, slice.mode])
+    this.floats[4] = slice.gain
+    d.queue.writeBuffer(this.view, 0, this.params)
+    const render = enc.beginRenderPass({
+      colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store' }],
+    })
+    render.setPipeline(this.pipeline)
+    render.setBindGroup(0, this.screen)
+    render.draw(3)
+    render.end()
+    if (pixels)
+      enc.copyTextureToBuffer(
+        { texture: target },
+        { buffer: pixels, bytesPerRow: Math.ceil(n / 64) * 256 },
+        [n, n],
+      )
+    d.queue.submit([enc.finish()])
+    if (!pixels) await d.queue.onSubmittedWorkDone()
+  }
+  destroy() {
+    for (const b of [this.batch, this.material, this.e, this.h, this.view]) b.destroy()
+  }
+}

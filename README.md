@@ -1,4 +1,40 @@
-# Fluxlab · Electromagnetic Wave Sandbox
+# Fluxlab · 3D antenna lab
+
+This experimental branch adds a six-component electromagnetic solver and a 3D wire editor alongside the existing 2D sandbox. The public website still runs the stable 2D edition.
+
+**[Build locally](#build-and-test)**, then open **dist/Fluxlab-3D.html** or visit [3D Lab on the local server](http://127.0.0.1:4174/Fluxlab-3D.html). Keep `index.html` and `Fluxlab-3D.html` together for the links between workspaces. Each page also runs independently.
+
+| ![Field slice through the 3D Yagi with four passive rods](screenshots/antenna-3d.jpg) | ![Bent dipole with wires along all three axes and a vertical gap](screenshots/bent-3d.jpg) |
+| --- | --- |
+| **Yagi–Uda** · Move the slice away from the elements. Erase one director and watch the field after it settles. | **Bent dipole** · Orbit the two ends and switch between XY, XZ and YZ to see the field away from the wires. |
+
+### Build a wire antenna
+
+1. Choose **Blank**, **XY** and **Face plane**. In **Wire**, enter a centerline length in mm, choose λ/2 or λ/4, or drag freely. Drag along X or Y. The display shows the snapped length.
+2. Switch to **XZ** or **YZ** to draw a Z segment. The new plane passes through the last endpoint. Use the slider or + and − for a different layer. Stay inside the dashed boundary.
+3. Choose **Feed** and click between the ends of one segment. The wire orientation sets Ex, Ey or Ez. The source opens a one-cell gap across the full square cross-section. Placing another feed moves the existing one. Erase removes a segment. Undo and redo restore geometry.
+4. Select **3D** and **Orbit**. Right-drag or Alt-drag rotates from any tool, Shift-drag pans, and scrolling zooms. Click the percentage to recenter. The **Auto** display shows the normal H component, switching to magnetic RMS if the drive points through that plane.
+5. Change frequency without interrupting oscillator phase. Edits to the geometry, mesh or backend restart the simulation. **Save** writes a `fluxlab-3d-1` JSON project with endpoints and widths in mm. The 2D projects use a separate format.
+
+### 3D model and limits
+
+The 768 mm air cube uses a [3D Yee grid](https://eecs.wsu.edu/~schneidj/ufdtd/chap9.pdf) with E on edges, H on faces, cΔt/Δ = 0.5 and 32-bit fields. Each outer eighth has graded damping. Expect some reflection from the boundary. The field display samples a single plane through the computed volume. RMS combines the three staggered samples of E or impedance-scaled H with exponential averaging over roughly 1.35 cycles.
+
+| Grid | Cell pitch | Field and material buffers per solver |
+| --- | --- | --- |
+| 64³ | 12 mm | 10 MiB |
+| 96³ | 8 mm | 33.75 MiB |
+| 128³ | 6 mm | 80 MiB |
+
+Memory estimates cover two four-float buffers and an eight-byte material record per cell. GPU operation also keeps a host material copy and small staging buffers. Only the active RGBA slice returns to the editor during use.
+
+Rods are square perfect conductors aligned with X, Y or Z. Pinning all twelve electric edges of each metal voxel enforces zero tangential E. The hard sinusoidal drive sets the axial edges of one gap. A wire's displayed length is the distance between the first and last voxel centers. Its full metal envelope extends half a cell past each endpoint. Widths snap to 1, 3 or 5 cells. Check the hover readout after changing meshes. Each remesh uses the stored physical dimensions.
+
+Compare relative fields and symmetry across several meshes. The smallest resolved side is 6 mm. A thin round wire requires a finer mesh or a [thin-wire formulation](https://research-repository.griffith.edu.au/server/api/core/bitstreams/b5f430cb-7723-5ef2-92e6-feb648632ba9/content#page=65). The prototype omits finite conductivity, cable effects, source impedance, matching, calibrated gain and a near-to-far-field transform. Use a validated antenna solver and measurements to evaluate a real build.
+
+**Implementation** · `core/volume.rs` and `core/volume_wasm.rs` implement the Rust reference solver, materials and drive. `web/volume/` contains the editor, worker, WebGPU dispatch and shaders. `npm test` includes 3D checks for geometry, axial symmetry, field propagation, passive elements and stability. `npm run bench:3d` compares both solvers on all three grids and checks the rendered slice with Dawn.
+
+## 2D electromagnetic wave sandbox
 
 **[Open Fluxlab in your browser](https://www.fluxlab-app.com/)** · [Build locally](#build-and-test) · [Physics and limitations](#simulation-model)
 

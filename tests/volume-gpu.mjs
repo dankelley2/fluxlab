@@ -1,0 +1,107 @@
+import { create, globals } from 'webgpu'
+import assert from 'node:assert/strict'
+import { build } from 'esbuild'
+import { wasm } from './helpers.mjs'
+Object.assign(globalThis, globals)
+const [{ text }] = (
+  await build({
+    stdin: {
+      contents: "export * from './web/volume/gpu.ts'; export * from './web/volume/model.ts'",
+      resolveDir: process.cwd(),
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    loader: { '.wgsl': 'text' },
+  })
+).outputFiles
+const { GridGPU, stamp, mesh, preset3 } = await import(
+  'data:text/javascript;base64,' + Buffer.from(text).toString('base64')
+)
+const provider = create([])
+const adapter = await provider.requestAdapter()
+if (!adapter) throw Error('No WebGPU adapter')
+const device = await adapter.requestDevice()
+device.onuncapturederror = (e) => {
+  console.error(e.error.message)
+  process.exit(1)
+}
+const a = await wasm(),
+  b = await wasm()
+async function read(size, copy) {
+  const buffer = device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
+  const encoder = device.createCommandEncoder()
+  copy(encoder, buffer)
+  device.queue.submit([encoder.finish()])
+  await buffer.mapAsync(GPUMapMode.READ)
+  const bytes = buffer.getMappedRange().slice(0)
+  buffer.unmap()
+  buffer.destroy()
+  return bytes
+}
+function error(x, y) {
+  assert.equal(x.length, y.length)
+  let max = 0
+  for (let i = 0; i < x.length; i++) max = Math.max(max, Math.abs(x[i] - y[i]))
+  return max
+}
+for (const n of [128, 96, 64]) {
+  a.vol_init(n, 1)
+  b.vol_init(n, 0)
+  const grid = new GridGPU(device, n)
+  const texture = device.createTexture({
+    size: [n, n],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+  })
+  const scene = preset3(n === 64 ? 3 : 1, n)
+  stamp(a, mesh(scene))
+  stamp(b, mesh(scene))
+  grid.reset(b)
+  const view = { normal: 1, layer: n / 2, mode: 4, gain: 20 }
+  let start = performance.now()
+  for (let i = 0; i < 8; i++) a.vol_step(12, 1)
+  const cpu = 96000 / (performance.now() - start)
+  await grid.frame(b, 0, 1, view, texture)
+  start = performance.now()
+  for (let i = 0; i < 8; i++) await grid.frame(b, 12, 1, view, texture)
+  const gpu = 96000 / (performance.now() - start)
+  let peak = 0
+  for (const [index, field] of [
+    [1, grid.e],
+    [2, grid.h],
+  ]) {
+    const result = new Float32Array(
+      await read(field.size, (encoder, dest) => encoder.copyBufferToBuffer(field, 0, dest, 0, field.size)),
+    )
+    const reference = new Float32Array(a.memory.buffer, a.vol_buffer(index), n ** 3 * 4)
+    assert(reference.some((x) => Math.abs(x) > 1e-4))
+    peak = Math.max(peak, error(reference, result))
+    assert(peak < 0.0001, '3D mismatch ' + peak)
+  }
+  console.log(
+    n + ' cubed · max six-field and mean-square error',
+    peak,
+    '· CPU / GPU steps/s',
+    Math.round(cpu),
+    Math.round(gpu),
+  )
+  if (n === 64) {
+    const rgba = new Uint8Array(
+      await read(4 * n * n, (enc, buffer) =>
+        enc.copyTextureToBuffer({ texture }, { buffer, bytesPerRow: n * 4 }, [n, n]),
+      ),
+    )
+    const cpuImage = new Uint8Array(
+      a.memory.buffer,
+      a.vol_slice(view.normal, view.layer, view.mode, view.gain),
+      4 * n * n,
+    )
+    const delta = error(rgba, cpuImage)
+    assert(delta <= 2, 'slice pixel mismatch ' + delta)
+    console.log('PASS simulated XZ slice, max channel difference', delta)
+  }
+  texture.destroy()
+  grid.destroy()
+}
+device.destroy()
